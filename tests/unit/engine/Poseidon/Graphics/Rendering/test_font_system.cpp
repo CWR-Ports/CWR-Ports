@@ -95,10 +95,10 @@ TEST_CASE("FontSystem::RequiredFontsMissing lists absent files", "[font][system]
     auto missing = FontSystem::RequiredFontsMissing();
     CHECK(missing.size() == 5);
 
-    StageFont("fonts\\cwr_body.ttf");
+    StageFont("Fonts\\cwr_body.ttf");
     auto stillMissing = FontSystem::RequiredFontsMissing();
     CHECK(stillMissing.size() == 4);
-    CHECK(std::find(stillMissing.begin(), stillMissing.end(), "fonts\\cwr_body.ttf") == stillMissing.end());
+    CHECK(std::find(stillMissing.begin(), stillMissing.end(), "Fonts\\cwr_body.ttf") == stillMissing.end());
 
     std::filesystem::current_path(std::filesystem::temp_directory_path());
     std::filesystem::remove_all(tmp);

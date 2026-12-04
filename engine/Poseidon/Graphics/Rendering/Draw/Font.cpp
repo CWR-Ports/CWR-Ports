@@ -185,10 +185,15 @@ static std::unordered_map<std::string, std::unique_ptr<ui::FontRenderer>>& GetFT
     return renderers;
 }
 
-static std::string ResolveMappedFontPath(const char* ttfPath)
+std::string ResolveMappedFontPath(const char* ttfPath)
 {
     if (!ttfPath || !*ttfPath)
         return {};
+
+    // A mod's own Fonts\<name> wins over the base face (e.g. a CJK font).
+    std::string modPath = ResolveModOverride(ttfPath);
+    if (!modPath.empty())
+        return modPath;
 
     QIFStreamB stream;
     stream.AutoOpen(ttfPath);
