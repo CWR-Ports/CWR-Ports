@@ -270,8 +270,8 @@ void ControlsContainer::SetCursor(const char* name)
 
 void ControlsContainer::LoadControl(const ParamEntry& ctrlCls)
 {
-    int type = ctrlCls >> "type";
-    int idc = ctrlCls >> "idc";
+    int type = ResolveLegacyControlInt(ctrlCls >> "type");
+    int idc = ResolveLegacyControlInt(ctrlCls >> "idc");
     Control* ctrl = OnCreateCtrl(type, idc, ctrlCls);
     if (ctrl != nullptr)
     {
@@ -287,8 +287,8 @@ void ControlsContainer::LoadControl(const ParamEntry& ctrlCls)
 
 void ControlsContainer::LoadObject(const ParamEntry& ctrlCls)
 {
-    int type = ctrlCls >> "type";
-    int idc = ctrlCls >> "idc";
+    int type = ResolveLegacyControlInt(ctrlCls >> "type");
+    int idc = ResolveLegacyControlInt(ctrlCls >> "idc");
     ControlObject* ctrl = OnCreateObject(type, idc, ctrlCls);
     if (ctrl != nullptr)
     {
@@ -304,8 +304,8 @@ void ControlsContainer::LoadObject(const ParamEntry& ctrlCls)
 
 void ControlsContainer::LoadControlBackground(const ParamEntry& ctrlCls)
 {
-    int type = ctrlCls >> "type";
-    int idc = ctrlCls >> "idc";
+    int type = ResolveLegacyControlInt(ctrlCls >> "type");
+    int idc = ResolveLegacyControlInt(ctrlCls >> "idc");
     Control* ctrl = OnCreateCtrl(type, idc, ctrlCls);
     if (ctrl != nullptr)
     {
@@ -321,8 +321,8 @@ void ControlsContainer::LoadControlBackground(const ParamEntry& ctrlCls)
 
 void ControlsContainer::Load(const ParamEntry& clsEntry)
 {
-    _idd = clsEntry >> "idd";
-    int moving = clsEntry >> "movingEnable";
+    _idd = ResolveLegacyControlInt(clsEntry >> "idd");
+    int moving = ResolveLegacyControlInt(clsEntry >> "movingEnable");
     _movingEnable = moving != 0;
     const ParamEntry* cfg = clsEntry.FindEntry("controls");
     if (cfg)
@@ -1554,6 +1554,11 @@ void Display::DrawHUD(VehicleWithAI* vehicle, float alpha)
 
 void Display::SimulateHUD(VehicleWithAI* vehicle)
 {
+    if (GWorld)
+    {
+        GWorld->HandleVoiceChatShortcuts();
+    }
+
     ControlsContainer* ptr = this;
     while (ptr->Child())
     {
@@ -1649,8 +1654,7 @@ Poseidon::ControllerUiScene Display::GetControllerUiScene() const
             scene.activeSection = Poseidon::PagerSection();
             scene.sceneCapabilities = scene.activeSection.capabilities;
             if (IDD() == IDD_MULTIPLAYER)
-                scene.sceneCapabilities |=
-                    Poseidon::CtrlPreview | Poseidon::CtrlDelete | Poseidon::CtrlEditorMode;
+                scene.sceneCapabilities |= Poseidon::CtrlPreview | Poseidon::CtrlDelete | Poseidon::CtrlEditorMode;
             break;
         case IDD_FILTER:
         case IDD_PASSWORD:
@@ -1671,9 +1675,8 @@ Poseidon::ControllerUiScene Display::GetControllerUiScene() const
         case IDD_MODS:
             scene.kind = Poseidon::ControllerSceneKind::ModsCatalog;
             scene.activeSection = Poseidon::PagerSection();
-            scene.sceneCapabilities =
-                scene.activeSection.capabilities |
-                Poseidon::CtrlPreview | Poseidon::CtrlDelete | Poseidon::CtrlEditorMode;
+            scene.sceneCapabilities = scene.activeSection.capabilities | Poseidon::CtrlPreview | Poseidon::CtrlDelete |
+                                      Poseidon::CtrlEditorMode;
             break;
         case IDD_MODS_DOWNLOAD:
             scene.kind = Poseidon::ControllerSceneKind::DownloadModal;
