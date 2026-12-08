@@ -806,19 +806,34 @@ static GLuint LinkGLProgram(GLuint vs, GLuint fs, const char* name)
 static float s_vsShadow[280] = {}; // 70 vec4 slots through SlotLightVP (c66-c69).
 static float s_psShadow[108] = {}; // 27 vec4 slots: c8-c23 cascadeVP[4], c24 splits, c25 ctl, c26 camFwd.
 
+static constexpr int kWorldUBORingSize = 32;
+static constexpr int kPSUBORingSize = 32;
+
 static GLuint s_vsUBO = 0;
+static GLuint s_worldUBORing[kWorldUBORingSize] = {};
+static int s_worldUBOIdx = 0;
 static GLuint s_worldUBO = 0;
+static GLuint s_psUBORing[kPSUBORingSize] = {};
+static int s_psUBOIdx = 0;
 static GLuint s_psUBO = 0;
+static bool s_worldSlot0Valid = false;
 
 void EngineGLES32::FlushVSConstants()
 {
     if (!s_vsUBO)
         return;
+    static float s_vsUploaded[sizeof(s_vsShadow) / sizeof(float)] = {};
+    static bool s_vsEverUploaded = false;
+    static GLuint s_vsUploadedUBO = 0;
+    if (s_vsEverUploaded && s_vsUploadedUBO == s_vsUBO && memcmp(s_vsUploaded, s_vsShadow, sizeof(s_vsShadow)) == 0)
+        return;
     // glBindBufferBase is sticky and is done once at UBO creation in
     // InitVertexShaders. per flush, only the buffer contents change.
     glBindBuffer(GL_UNIFORM_BUFFER, s_vsUBO);
-    glBufferData(GL_UNIFORM_BUFFER, sizeof(s_vsShadow), nullptr, GL_DYNAMIC_DRAW);
     glBufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(s_vsShadow), s_vsShadow);
+    memcpy(s_vsUploaded, s_vsShadow, sizeof(s_vsShadow));
+    s_vsEverUploaded = true;
+    s_vsUploadedUBO = s_vsUBO;
 }
 
 void EngineGLES32::FlushPSConstants()
@@ -828,14 +843,17 @@ void EngineGLES32::FlushPSConstants()
     // EmitDraw flushes per draw call, but PS-side constants rarely change between
     // draws of the same section run.
     // skip the upload when the CPU shadow copy still matches the current UBO.
-    // alt+enter and reset recreate s_psUBO, so the cache must be keyed by UBO id.
+    // alt+enter and reset recreate s_psUBORing, so the cache must be keyed by UBO id.
     static float s_psUploaded[sizeof(s_psShadow) / sizeof(float)] = {};
     static bool s_psEverUploaded = false;
     static GLuint s_psUploadedUBO = 0;
     if (s_psEverUploaded && s_psUploadedUBO == s_psUBO && memcmp(s_psUploaded, s_psShadow, sizeof(s_psShadow)) == 0)
         return;
-    glBindBuffer(GL_UNIFORM_BUFFER, s_psUBO);
-    glBufferData(GL_UNIFORM_BUFFER, sizeof(s_psShadow), nullptr, GL_DYNAMIC_DRAW);
+    // Rotate through pre-allocated UBOs instead of calling glBufferData(..., nullptr)
+    // so Adreno doesn't accumulate orphan allocations and stall on "Packing allocations".
+    s_psUBOIdx = (s_psUBOIdx + 1) % kPSUBORingSize;
+    s_psUBO = s_psUBORing[s_psUBOIdx];
+    glBindBufferBase(GL_UNIFORM_BUFFER, 1, s_psUBO);
     glBufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(s_psShadow), s_psShadow);
     memcpy(s_psUploaded, s_psShadow, sizeof(s_psShadow));
     s_psEverUploaded = true;
@@ -866,12 +884,18 @@ void EngineGLES32::InitVertexShaders()
     glBufferData(GL_UNIFORM_BUFFER, sizeof(s_vsShadow), nullptr, GL_DYNAMIC_DRAW);
     glBindBufferBase(GL_UNIFORM_BUFFER, 0, s_vsUBO);
 
-    // WorldInstances array UBO (binding 2) — 256 mat4 = 16 KB, the GL 3.3
+    // WorldInstances array UBO ring (binding 2) — 256 mat4 = 16 KB, the GL 3.3
     // minimum guaranteed UBO size. Slot 0 = the classic per-draw world
     // matrix; instanced batches fill 0..N-1.
-    glGenBuffers(1, &s_worldUBO);
-    glBindBuffer(GL_UNIFORM_BUFFER, s_worldUBO);
-    glBufferData(GL_UNIFORM_BUFFER, 256 * 64, nullptr, GL_DYNAMIC_DRAW);
+    glGenBuffers(kWorldUBORingSize, s_worldUBORing);
+    for (int i = 0; i < kWorldUBORingSize; ++i)
+    {
+        glBindBuffer(GL_UNIFORM_BUFFER, s_worldUBORing[i]);
+        glBufferData(GL_UNIFORM_BUFFER, 256 * 64, nullptr, GL_DYNAMIC_DRAW);
+    }
+    s_worldUBOIdx = 0;
+    s_worldUBO = s_worldUBORing[0];
+    s_worldSlot0Valid = false;
     glBindBufferBase(GL_UNIFORM_BUFFER, 2, s_worldUBO);
 
     _vertexShaderSel = VSNone;
@@ -898,6 +922,14 @@ void EngineGLES32::DeinitVertexShaders()
     {
         glDeleteBuffers(1, &s_vsUBO);
         s_vsUBO = 0;
+    }
+    if (s_worldUBO)
+    {
+        glDeleteBuffers(kWorldUBORingSize, s_worldUBORing);
+        memset(s_worldUBORing, 0, sizeof(s_worldUBORing));
+        s_worldUBOIdx = 0;
+        s_worldUBO = 0;
+        s_worldSlot0Valid = false;
     }
 }
 
@@ -1120,8 +1152,10 @@ void EngineGLES32::UploadWorldInstances(const float* matrices, int count)
         return;
     if (count > 256)
         count = 256;
-    glBindBuffer(GL_UNIFORM_BUFFER, s_worldUBO);
-    glBufferData(GL_UNIFORM_BUFFER, 256 * 64, nullptr, GL_DYNAMIC_DRAW);
+    s_worldUBOIdx = (s_worldUBOIdx + 1) % kWorldUBORingSize;
+    s_worldUBO = s_worldUBORing[s_worldUBOIdx];
+    s_worldSlot0Valid = false;
+    glBindBufferBase(GL_UNIFORM_BUFFER, 2, s_worldUBO);
     glBufferSubData(GL_UNIFORM_BUFFER, 0, count * 64, matrices);
 }
 
@@ -1132,9 +1166,17 @@ void EngineGLES32::UploadVSWorldMatrix(const float worldMatrix[16])
     // the VSConstants world member stays as std140 padding.
     if (s_worldUBO)
     {
-        glBindBuffer(GL_UNIFORM_BUFFER, s_worldUBO);
-        glBufferData(GL_UNIFORM_BUFFER, 256 * 64, nullptr, GL_DYNAMIC_DRAW);
+        static float s_worldSlot0[16] = {};
+        static GLuint s_worldUploadedUBO = 0;
+        if (s_worldSlot0Valid && s_worldUploadedUBO == s_worldUBO && memcmp(s_worldSlot0, worldMatrix, 64) == 0)
+            return;
+        s_worldUBOIdx = (s_worldUBOIdx + 1) % kWorldUBORingSize;
+        s_worldUBO = s_worldUBORing[s_worldUBOIdx];
+        glBindBufferBase(GL_UNIFORM_BUFFER, 2, s_worldUBO);
         glBufferSubData(GL_UNIFORM_BUFFER, 0, 64, worldMatrix);
+        memcpy(s_worldSlot0, worldMatrix, 64);
+        s_worldSlot0Valid = true;
+        s_worldUploadedUBO = s_worldUBO;
         return;
     }
     // Per-draw path: only the world matrix changed — upload its 64 bytes
@@ -1144,7 +1186,6 @@ void EngineGLES32::UploadVSWorldMatrix(const float worldMatrix[16])
     if (!s_vsUBO)
         return;
     glBindBuffer(GL_UNIFORM_BUFFER, s_vsUBO);
-    glBufferData(GL_UNIFORM_BUFFER, sizeof(s_vsShadow), nullptr, GL_DYNAMIC_DRAW);
     glBufferSubData(GL_UNIFORM_BUFFER, VSConst::SlotWorld * 4 * sizeof(float), 64, s_vsShadow + VSConst::SlotWorld * 4);
 }
 
@@ -1623,11 +1664,16 @@ void EngineGLES32::InitPixelShaders()
         LOG_INFO(Graphics, "GLES32: shader cache saved ({} entries)", cache.size());
     }
 
-    // Bind the PS UBO to base 1 once; subsequent FlushPSConstants only
-    // update buffer contents.
-    glGenBuffers(1, &s_psUBO);
-    glBindBuffer(GL_UNIFORM_BUFFER, s_psUBO);
-    glBufferData(GL_UNIFORM_BUFFER, sizeof(s_psShadow), nullptr, GL_DYNAMIC_DRAW);
+    // Pre-allocate the PS UBO ring and bind slot 0 to base 1; FlushPSConstants rotates
+    // through the ring without glBufferData(..., nullptr) orphaning.
+    glGenBuffers(kPSUBORingSize, s_psUBORing);
+    for (int i = 0; i < kPSUBORingSize; ++i)
+    {
+        glBindBuffer(GL_UNIFORM_BUFFER, s_psUBORing[i]);
+        glBufferData(GL_UNIFORM_BUFFER, sizeof(s_psShadow), nullptr, GL_DYNAMIC_DRAW);
+    }
+    s_psUBOIdx = 0;
+    s_psUBO = s_psUBORing[0];
     glBindBufferBase(GL_UNIFORM_BUFFER, 1, s_psUBO);
 
     {
@@ -1663,7 +1709,9 @@ void EngineGLES32::DeinitPixelShaders()
 
     if (s_psUBO)
     {
-        glDeleteBuffers(1, &s_psUBO);
+        glDeleteBuffers(kPSUBORingSize, s_psUBORing);
+        memset(s_psUBORing, 0, sizeof(s_psUBORing));
+        s_psUBOIdx = 0;
         s_psUBO = 0;
     }
 }

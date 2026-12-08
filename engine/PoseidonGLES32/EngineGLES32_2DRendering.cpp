@@ -17,35 +17,36 @@ void EngineGLES32::CreateVB()
     if (!_glContext)
         return;
 
-    // core profile requires a non-zero vao for any gl_element_array_buffer
-    // bind because ibo state is part of the vao.
-    // generate the objects up front, then bind each vao and configure the
-    // shared vbo and ibo inside it.
-    glGenBuffers(1, &_vbo);
-    glGenBuffers(1, &_ibo);
-    glGenVertexArrays(1, &_vaoScreen);
+    // Pre-allocate a ring of VAO+VBO+IBO triples so SubmitPending2DBatch can rotate
+    // buffers without glBufferData(..., nullptr) orphaning or Packing allocations stalls.
+    glGenBuffers(kStreamRingSize, _vboRing);
+    glGenBuffers(kStreamRingSize, _iboRing);
+    glGenVertexArrays(kStreamRingSize, _vaoScreenRing);
     glGenVertexArrays(1, &_vaoMesh);
 
-    size_t stride = sizeof(TLVertex);
+    for (int i = 0; i < kStreamRingSize; ++i)
+    {
+        GLES32Bind::Vao(_vaoScreenRing[i]);
+        glBindBuffer(GL_ARRAY_BUFFER, _vboRing[i]);
+        glBufferData(GL_ARRAY_BUFFER, MeshBufferLength * sizeof(TLVertex), nullptr, GL_DYNAMIC_DRAW);
+        Poseidon::render::ibo::BindOnActiveVao(_iboRing[i]);
+        glBufferData(GL_ELEMENT_ARRAY_BUFFER, IndexBufferLength * sizeof(WORD), nullptr, GL_DYNAMIC_DRAW);
 
-    // vao for screen-space rendering (vsScreen).
-    // tlvertex layout: pos(vec3), rhw(float), color(bgra), specular(bgra),
-    // uv0(vec2), uv1(vec2).
-    GLES32Bind::Vao(_vaoScreen);
-    glBindBuffer(GL_ARRAY_BUFFER, _vbo);
-    glBufferData(GL_ARRAY_BUFFER, MeshBufferLength * sizeof(TLVertex), nullptr, GL_DYNAMIC_DRAW);
-    Poseidon::render::ibo::BindOnActiveVao(_ibo);
-    glBufferData(GL_ELEMENT_ARRAY_BUFFER, IndexBufferLength * sizeof(WORD), nullptr, GL_DYNAMIC_DRAW);
+        Poseidon::render::vao::SetupTLVertexLayout();
+    }
 
-    Poseidon::render::vao::SetupTLVertexLayout();
+    _streamRingIdx = 0;
+    _vbo = _vboRing[0];
+    _ibo = _iboRing[0];
+    _vaoScreen = _vaoScreenRing[0];
 
     // vao for 3d mesh rendering (vsTransform).
     // reads tlvertex data but interprets it as svertex (pos, norm, uv).
     // the normal slot reads rhw, color, and specular as three floats, which
     // matches the D3D11 garbage-read behavior.
     GLES32Bind::Vao(_vaoMesh);
-    glBindBuffer(GL_ARRAY_BUFFER, _vbo);
-    Poseidon::render::ibo::BindOnActiveVao(_ibo);
+    glBindBuffer(GL_ARRAY_BUFFER, _vboRing[0]);
+    Poseidon::render::ibo::BindOnActiveVao(_iboRing[0]);
 
     Poseidon::render::vao::SetupSVertexLayout();
 
@@ -57,22 +58,36 @@ void EngineGLES32::CreateVB()
 
 void EngineGLES32::DestroyVB()
 {
-    if (_ibo)
+    if (_iboRing[0])
     {
-        glDeleteBuffers(1, &_ibo);
-        _ibo = 0;
+        glDeleteBuffers(kStreamRingSize, _iboRing);
+        for (int i = 0; i < kStreamRingSize; ++i)
+            _iboRing[i] = 0;
     }
-    if (_vbo)
+    _ibo = 0;
+
+    if (_vboRing[0])
     {
-        glDeleteBuffers(1, &_vbo);
-        _vbo = 0;
+        glDeleteBuffers(kStreamRingSize, _vboRing);
+        for (int i = 0; i < kStreamRingSize; ++i)
+            _vboRing[i] = 0;
     }
-    if (_vaoScreen)
+    _vbo = 0;
+
+    if (_vaoScreenRing[0])
     {
-        GLES32Bind::OnVaoDeleted(_vaoScreen);
-        glDeleteVertexArrays(1, &_vaoScreen);
-        _vaoScreen = 0;
+        for (int i = 0; i < kStreamRingSize; ++i)
+        {
+            if (_vaoScreenRing[i])
+            {
+                GLES32Bind::OnVaoDeleted(_vaoScreenRing[i]);
+                glDeleteVertexArrays(1, &_vaoScreenRing[i]);
+                _vaoScreenRing[i] = 0;
+            }
+        }
     }
+    _vaoScreen = 0;
+    _streamRingIdx = 0;
     if (_vaoMesh)
     {
         GLES32Bind::OnVaoDeleted(_vaoMesh);

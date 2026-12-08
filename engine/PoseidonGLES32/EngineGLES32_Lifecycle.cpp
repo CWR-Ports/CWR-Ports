@@ -5,6 +5,7 @@
 #include <Poseidon/Graphics/Core/GLPipelineState.hpp>
 #include <PoseidonGLES32/TextureGLES32.hpp>
 #include <Poseidon/Core/Application.hpp>
+#include <Poseidon/Foundation/Platform/AppConfig.hpp>
 #include <Poseidon/World/Scene/Scene.hpp>
 #include <Poseidon/Core/Config/Config.hpp>
 
@@ -201,12 +202,49 @@ void EngineGLES32::FinishDraw()
             "GLES32: frame meshDraws={} totalIndices={} addVertCalls={} totalVerts={} queueFanCalls={} totalFanTris={}",
             _dbgMeshDrawCalls, _dbgMeshTotalIndices, _dbgAddVerticesCalls, _dbgTotalVertices, _dbgQueueFanCalls,
             _dbgTotalFanTris);
+        if (Poseidon::Foundation::AppConfig::Instance().DevMode())
+        {
+            static uint64_t s_lastReportMs = 0;
+            static int s_frames = 0;
+            static int s_sumFlush = 0;
+            static int s_sumMeshDraws = 0;
+            static int s_sumAddVerts = 0;
+            static double s_sumSwapMs = 0.0;
+
+            ++s_frames;
+            s_sumFlush += _dbgFlushQueueCalls;
+            s_sumMeshDraws += _dbgMeshDrawCalls;
+            s_sumAddVerts += _dbgAddVerticesCalls;
+            s_sumSwapMs += _dbgLastSwapMs;
+
+            const uint64_t nowMs = SDL_GetTicks();
+            if (s_lastReportMs == 0)
+                s_lastReportMs = nowMs;
+            else if (nowMs - s_lastReportMs >= 1000)
+            {
+                const double sec = static_cast<double>(nowMs - s_lastReportMs) / 1000.0;
+                const double fps = s_frames / sec;
+                const double frameMs = (sec * 1000.0) / s_frames;
+                LOG_INFO(Graphics,
+                         "PERF: {:.1f} fps ({:.1f} ms/frame, swap {:.1f} ms) | flushQueues/f={} meshDraws/f={} addVerts/f={}",
+                         fps, frameMs, s_sumSwapMs / s_frames, s_sumFlush / s_frames, s_sumMeshDraws / s_frames,
+                         s_sumAddVerts / s_frames);
+                s_lastReportMs = nowMs;
+                s_frames = 0;
+                s_sumFlush = 0;
+                s_sumMeshDraws = 0;
+                s_sumAddVerts = 0;
+                s_sumSwapMs = 0.0;
+            }
+        }
+
         _dbgMeshDrawCalls = 0;
         _dbgMeshTotalIndices = 0;
         _dbgAddVerticesCalls = 0;
         _dbgTotalVertices = 0;
         _dbgQueueFanCalls = 0;
         _dbgTotalFanTris = 0;
+        _dbgFlushQueueCalls = 0;
 
         _frameOpen = false;
         DiscardVB();
