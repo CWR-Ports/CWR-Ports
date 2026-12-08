@@ -371,7 +371,7 @@ static float QueryProfileCode(const Input& in, InputCode code, bool checkFocus)
     }
 }
 
-static bool QueryProfileCodeToDo(Input& in, InputCode code, bool reset, bool checkFocus)
+static bool QueryProfileCodeToDo(Input& in, InputCode code, bool reset, bool checkFocus, float scale = 1.0f)
 {
     if (!code.valid())
         return false;
@@ -397,6 +397,17 @@ static bool QueryProfileCodeToDo(Input& in, InputCode code, bool reset, bool che
                 if (reset)
                     in.gamepad.stickPovToDo[value] = false;
                 return ret;
+            }
+        case INPUT_DEVICE_STICK_AXIS:
+            if (checkFocus && in.gameFocusLost > 0)
+                return false;
+            if (value < 0 || value >= N_JOYSTICK_AXES)
+                return false;
+            {
+                constexpr float kAxisToDoThreshold = 0.35f;
+                const float cur = in.gamepad.stickAxis[value] * scale;
+                const float old = in.gamepad.stickAxisOld[value] * scale;
+                return cur >= kAxisToDoThreshold && old < kAxisToDoThreshold;
             }
         default:
             return false;
@@ -461,7 +472,7 @@ static bool QueryProfileActionToDo(Input& in, const InputProfile& profile, UserA
     {
         if (!ProfileModifierHeld(in, binding.modifier, checkFocus))
             continue;
-        if (QueryProfileCodeToDo(in, binding.code, false, checkFocus))
+        if (QueryProfileCodeToDo(in, binding.code, false, checkFocus, binding.scale))
             found = true;
     }
     return found;
@@ -1188,11 +1199,24 @@ void InputSubsystem::ResetCategoryDefaults(ControlsCategory cat)
         for (int c = 0; c < contexts.count; ++c)
         {
             InputProfile& profile = GetProfile(contexts.data[c]);
+            std::vector<InputBinding> preservedGamepad;
+            for (const InputBinding& b : profile.GetBindingEntries(static_cast<UserAction>(idx)))
+            {
+                if (GamepadConfig::IsGamepadCode(b.code.toLegacy()))
+                    preservedGamepad.push_back(b);
+            }
             profile.ClearBindings(static_cast<UserAction>(idx));
             for (const InputBinding& binding : defaultBindings)
                 profile.Bind(static_cast<UserAction>(idx), binding);
+            for (const InputBinding& binding : preservedGamepad)
+                profile.Bind(static_cast<UserAction>(idx), binding);
         }
     }
+}
+
+void InputSubsystem::ResetAllDefaults()
+{
+    LoadDefaultProfiles();
 }
 
 UserActionDesc* InputSubsystem::GetUserActionDesc()
@@ -1213,37 +1237,34 @@ UserActionDesc* InputSubsystem::GetUserActionDesc()
         UserActionDesc("Fire", IDS_USRACT_FIRE, SDL_SCANCODE_LCTRL, INPUT_DEVICE_STICK + 7, -1),
         UserActionDesc("ReloadMagazine", IDS_USRACT_RELOAD_MAGAZINE, SDL_SCANCODE_R, SDL_SCANCODE_HOME,
                        INPUT_DEVICE_STICK + 2, -1),
-        UserActionDesc("LockTargets", IDS_USRACT_LOCK_TARGETS, SDL_SCANCODE_TAB, INPUT_DEVICE_STICK + 1, -1),
+        UserActionDesc("LockTargets", IDS_USRACT_LOCK_TARGETS, SDL_SCANCODE_TAB, -1),
         UserActionDesc("LockTarget", IDS_USRACT_LOCK_OR_ZOOM, INPUT_DEVICE_MOUSE + 1, -1),
         UserActionDesc("RevealTarget", IDS_USRACT_REVEAL_TARGET, INPUT_DEVICE_MOUSE + 1, -1),
-        UserActionDesc("PrevAction", IDS_USRACT_PREV_ACTION, SDL_SCANCODE_LEFTBRACKET, INPUT_DEVICE_STICK + 4,
-                       INPUT_DEVICE_STICK_POV + 0, -1),
-        UserActionDesc("NextAction", IDS_USRACT_NEXT_ACTION, SDL_SCANCODE_RIGHTBRACKET, INPUT_DEVICE_STICK + 5,
-                       INPUT_DEVICE_STICK_POV + 4, -1),
-        UserActionDesc("Action", IDS_USRACT_ACTION, SDL_SCANCODE_RETURN, INPUT_DEVICE_MOUSE + 2, INPUT_DEVICE_STICK + 0,
-                       -1),
+        UserActionDesc("PrevAction", IDS_USRACT_PREV_ACTION, SDL_SCANCODE_LEFTBRACKET, -1),
+        UserActionDesc("NextAction", IDS_USRACT_NEXT_ACTION, SDL_SCANCODE_RIGHTBRACKET, -1),
+        UserActionDesc("Action", IDS_USRACT_ACTION, SDL_SCANCODE_RETURN, INPUT_DEVICE_MOUSE + 2, -1),
         UserActionDesc("Headlights", IDS_USRACT_HEADLIGHTS, SDL_SCANCODE_L, -1),
         UserActionDesc("NightVision", IDS_USRACT_NIGHT_VISION, SDL_SCANCODE_N, -1),
         UserActionDesc("Binocular", IDS_USRACT_BINOCULAR, SDL_SCANCODE_B, -1),
         UserActionDesc("Handgun", IDS_USRACT_HANDGUN, SDL_SCANCODE_Y, -1),
         UserActionDesc("Compass", IDS_USRACT_COMPASS, SDL_SCANCODE_G, INPUT_DEVICE_STICK_POV + 6, -1),
         UserActionDesc("Watch", IDS_USRACT_WATCH, SDL_SCANCODE_T, INPUT_DEVICE_STICK_POV + 2, -1),
-        UserActionDesc("Map", IDS_USRACT_MAP, SDL_SCANCODE_M, INPUT_DEVICE_STICK + 8, -1),
-        UserActionDesc("Help", IDS_USRACT_HELP, SDL_SCANCODE_H, INPUT_DEVICE_STICK + 9, -1),
+        UserActionDesc("Map", IDS_USRACT_MAP, SDL_SCANCODE_M, -1),
+        UserActionDesc("Help", IDS_USRACT_HELP, SDL_SCANCODE_H, -1),
         UserActionDesc("TimeInc", IDS_USRACT_TIME_INC, SDL_SCANCODE_EQUALS, -1),
         UserActionDesc("TimeDec", IDS_USRACT_TIME_DEC, SDL_SCANCODE_MINUS, -1),
         UserActionDesc("Optics", IDS_USRACT_OPTICS, SDL_SCANCODE_V, SDL_SCANCODE_KP_0, -1),
-        UserActionDesc("PersonView", IDS_USRACT_PERSON_VIEW, SDL_SCANCODE_KP_ENTER, -1),
+        UserActionDesc("PersonView", IDS_USRACT_PERSON_VIEW, SDL_SCANCODE_KP_ENTER, INPUT_DEVICE_STICK + 11, -1),
         UserActionDesc("TacticalView", IDS_USRACT_TACTICAL_VIEW, SDL_SCANCODE_KP_PERIOD, -1),
         UserActionDesc("ZoomIn", IDS_USRACT_ZOOM_IN, SDL_SCANCODE_KP_PLUS, -1),
         UserActionDesc("ZoomOut", IDS_USRACT_ZOOM_OUT, SDL_SCANCODE_KP_MINUS, -1),
-        UserActionDesc("LookAround", IDS_USRACT_LOOK_ARROUND, SDL_SCANCODE_LALT, INPUT_DEVICE_STICK + 6, -1),
+        UserActionDesc("LookAround", IDS_USRACT_LOOK_ARROUND, SDL_SCANCODE_LALT, -1),
         UserActionDesc("LookAroundToggle", IDS_USRACT_LOOK_ARROUND_TOGGLE, SDL_SCANCODE_KP_MULTIPLY, -1),
         UserActionDesc("LookLeftDown", IDS_USRACT_LOOK_LEFT_DOWN, SDL_SCANCODE_KP_1, -1),
         UserActionDesc("LookDown", IDS_USRACT_LOOK_DOWN, SDL_SCANCODE_KP_2, -1),
         UserActionDesc("LookRightDown", IDS_USRACT_LOOK_RIGHT_DOWN, SDL_SCANCODE_KP_3, -1),
         UserActionDesc("LookLeft", IDS_USRACT_LOOK_LEFT, SDL_SCANCODE_KP_4, -1),
-        UserActionDesc("LookCenter", IDS_USRACT_LOOK_CENTER, SDL_SCANCODE_KP_5, INPUT_DEVICE_STICK + 11, -1),
+        UserActionDesc("LookCenter", IDS_USRACT_LOOK_CENTER, SDL_SCANCODE_KP_5, -1),
         UserActionDesc("LookRight", IDS_USRACT_LOOK_RIGHT, SDL_SCANCODE_KP_6, -1),
         UserActionDesc("LookLeftUp", IDS_USRACT_LOOK_LEFT_UP, SDL_SCANCODE_KP_7, -1),
         UserActionDesc("LookUp", IDS_USRACT_LOOK_UP, SDL_SCANCODE_KP_8, -1),
@@ -1256,7 +1277,7 @@ UserActionDesc* InputSubsystem::GetUserActionDesc()
         UserActionDesc("NetworkStats", IDS_USRACT_NETWORK_STATS, SDL_SCANCODE_I, -1),
         UserActionDesc("NetworkPlayers", IDS_USRACT_NETWORK_PLAYERS, SDL_SCANCODE_P, -1),
         UserActionDesc("SelectAll", IDS_USRACT_SELECT_ALL, SDL_SCANCODE_GRAVE, -1),
-        UserActionDesc("Turbo", IDS_USRACT_TURBO, SDL_SCANCODE_LSHIFT, SDL_SCANCODE_RSHIFT, -1),
+        UserActionDesc("Turbo", IDS_USRACT_TURBO, SDL_SCANCODE_LSHIFT, SDL_SCANCODE_RSHIFT, INPUT_DEVICE_STICK + 10, -1),
         UserActionDesc("Walk", IDS_USRACT_WALK, SDL_SCANCODE_F, -1),
         UserActionDesc(true, "AxisTurn", IDS_USRACT_TURN, INPUT_DEVICE_STICK_AXIS + 0, -1),
         UserActionDesc(true, "AxisDive", IDS_USRACT_ACCELERATE, INPUT_DEVICE_STICK_AXIS + 1, -1),

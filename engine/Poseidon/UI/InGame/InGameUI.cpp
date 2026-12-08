@@ -230,6 +230,24 @@ RString InGameUI::GetActionMenuTexts() const
     return result;
 }
 
+bool InGameUI::ExecuteActionMenuItem(int index)
+{
+    AIUnit* unit = GWorld->FocusOn();
+    if (!unit || !unit->GetVehicle() || index < 0 || index >= _actions.Size())
+        return false;
+    const UIAction& action = _actions.Get(index);
+    if (action.hideOnUse)
+        _actions.Hide();
+    unit->GetVehicle()->StartActionProcessing(action, unit);
+    return true;
+}
+
+void InGameUI::ShowActionMenu()
+{
+    if (_actions.Size() > 0)
+        _actions.Refresh(false);
+}
+
 RString InGameUI::GetCommandMenuTexts() const
 {
     if (_menuType == MTNone || !_menuCurrent)
@@ -253,6 +271,114 @@ RString InGameUI::GetCommandMenuTexts() const
         result = result + item->_text;
     }
     return result;
+}
+
+void InGameUI::SelectAllSquadUnits(bool clearOnly)
+{
+    if (clearOnly)
+    {
+        ClearSelectedUnits();
+        _menuType = MTNone;
+        _menuCurrent = _menuMain;
+        return;
+    }
+
+    AIUnit* unit = GWorld ? GWorld->FocusOn() : nullptr;
+    AIGroup* group = unit ? unit->GetGroup() : nullptr;
+    if (!unit || !group || !unit->IsGroupLeader() || group->NUnits() <= 1)
+        return;
+
+    bool allSelected = true;
+    for (int i = 0; i < MAX_UNITS_PER_GROUP; ++i)
+    {
+        AIUnit* u = group->UnitWithID(i + 1);
+        if (u && u != unit && !GetSelectedUnit(i))
+        {
+            allSelected = false;
+            break;
+        }
+    }
+
+    if (allSelected)
+    {
+        ClearSelectedUnits();
+        _menuType = MTNone;
+        _menuCurrent = _menuMain;
+        return;
+    }
+
+    for (int i = 0; i < MAX_UNITS_PER_GROUP; ++i)
+    {
+        AIUnit* u = group->UnitWithID(i + 1);
+        if (u && u != unit)
+            SetSelectedUnit(i, u);
+    }
+    _menuType = MTMain;
+    _menuCurrent = _menuMain;
+    ShowMenu();
+}
+
+bool InGameUI::OpenSquadCategoryByKey(int keyScancode)
+{
+    (void)keyScancode;
+    AIUnit* unit = GWorld ? GWorld->FocusOn() : nullptr;
+    AIGroup* group = unit ? unit->GetGroup() : nullptr;
+    if (!unit || !group)
+        return false;
+
+    const bool isLeader = unit->IsGroupLeader() && group->NUnits() > 1;
+    EntityAI* vehicle = unit->GetVehicle();
+    Transport* transport = dyn_cast<Transport>(vehicle);
+    const bool isVehCmd = transport && transport->CommanderUnit() == unit;
+    if (!isLeader && !isVehCmd)
+        return false;
+
+    if (isLeader && IsEmptySelectedUnits())
+    {
+        for (int i = 0; i < MAX_UNITS_PER_GROUP; ++i)
+        {
+            AIUnit* u = group->UnitWithID(i + 1);
+            if (u && u != unit)
+                SetSelectedUnit(i, u);
+        }
+    }
+    _menuType = MTMain;
+    _menuCurrent = _menuMain;
+    ShowMenu();
+    return true;
+}
+
+int InGameUI::GetSquadSubmenuItems(char outLabels[][48], int* outKeys, int maxItems) const
+{
+    if (_menuType == MTNone || !_menuCurrent || _menuCurrent == _menuMain || maxItems <= 0)
+        return 0;
+
+    int count = 0;
+    for (int i = 0; i < _menuCurrent->_items.Size() && count < maxItems; ++i)
+    {
+        const MenuItem* item = _menuCurrent->_items[i];
+        if (!item || !item->_visible || !item->_enable)
+            continue;
+        if (item->_cmd == CMD_SEPARATOR || item->_cmd == CMD_BACK || item->_cmd == CMD_HIDE_MENU)
+            continue;
+
+        const char* src = item->_text.Data();
+        if (!src || !*src)
+            continue;
+        std::strncpy(outLabels[count], src, 47);
+        outLabels[count][47] = '\0';
+        if (outKeys)
+            outKeys[count] = item->_key;
+        ++count;
+    }
+    return count;
+}
+
+uintptr_t InGameUI::GetCurrentCommandMenuId() const
+{
+    if (_menuType == MTNone || !_menuCurrent || _menuCurrent == _menuMain)
+        return 0;
+    return reinterpret_cast<uintptr_t>(_menuCurrent);
 }
 
 void InGameUI::ProcessActions(AIUnit* unit)

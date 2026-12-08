@@ -1309,25 +1309,11 @@ bool ControlObjectContainer::OnKeyDown(unsigned nChar, unsigned nRepCnt, unsigne
             case SDLK_LEFT:
             case SDLK_UP:
             case SDLK_PAGEUP:
-                if (_indexFocused >= 0 && _controls[_indexFocused]._control->CanBeDefault())
-                {
-                    return PrevDefaultCtrl();
-                }
-                else
-                {
-                    return true;
-                }
+                return PrevDefaultCtrl();
             case SDLK_RIGHT:
             case SDLK_DOWN:
             case SDLK_PAGEDOWN:
-                if (_indexFocused >= 0 && _controls[_indexFocused]._control->CanBeDefault())
-                {
-                    return NextDefaultCtrl();
-                }
-                else
-                {
-                    return true;
-                }
+                return NextDefaultCtrl();
             default:
                 return false;
         }

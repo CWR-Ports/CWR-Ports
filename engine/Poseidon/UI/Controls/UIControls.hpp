@@ -159,6 +159,7 @@ public:
 	virtual void OnSimulate(EntityAI *vehicle);
 	virtual bool OnKeyDown(unsigned nChar, unsigned nRepCnt, unsigned nFlags);
 	virtual bool OnKeyUp(unsigned nChar, unsigned nRepCnt, unsigned nFlags);
+	bool ClickMouseOver();
 	virtual bool OnChar(unsigned nChar, unsigned nRepCnt, unsigned nFlags);
 	virtual bool OnIMEChar(unsigned nChar, unsigned nRepCnt, unsigned nFlags);
 	virtual bool OnIMEComposition(unsigned nChar, unsigned nFlags);

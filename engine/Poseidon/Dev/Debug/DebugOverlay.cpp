@@ -3,6 +3,8 @@
 #include <SDL3/SDL_scancode.h>
 #include <stdint.h>
 #include <algorithm>
+#include <cmath>
+#include <cstdio>
 #include <map>
 #include <string_view>
 #include <system_error>
@@ -1701,6 +1703,25 @@ void Init(SDL_Window* window, void* glContext)
     io.IniFilename = nullptr; // no imgui.ini side-effects
     ImGui::StyleColorsDark();
 
+#ifdef __ANDROID__
+    // Load a crisp high-DPI system TTF instead of ImGui's 13px ProggyClean bitmap font
+    // so touch labels and radial menu text stay sharp on high-resolution displays.
+    static const char* kAndroidFontPaths[] = {
+        "/system/fonts/Roboto-Medium.ttf",
+        "/system/fonts/Roboto-Regular.ttf",
+        "/system/fonts/DroidSans.ttf",
+    };
+    for (const char* path : kAndroidFontPaths)
+    {
+        if (std::FILE* f = std::fopen(path, "rb"))
+        {
+            std::fclose(f);
+            if (io.Fonts->AddFontFromFileTTF(path, 34.0f))
+                break;
+        }
+    }
+#endif
+
     if (!ImGui_ImplSDL3_InitForOpenGL(window, glContext))
     {
         LOG_ERROR(Graphics, "DebugOverlay: ImGui_ImplSDL3_InitForOpenGL failed");
@@ -1759,71 +1780,179 @@ void ProcessEvent(const SDL_Event& event)
 } // namespace DebugOverlay
 } // namespace Poseidon::Dev
 
-#ifdef __ANDROID__
-enum {
-    VB_WASD = 1,
-    VB_LOOK = 2,
-    VB_FIRE_LOOK = 3,
-    VB_ADS_LOOK = 4,
-    VB_ACTION = 5,
-    VB_KEY = 6,
-    VB_ZOOM_LOOK = 7
-};
-
-struct VirtualButtonDef {
-    const char* name;
-    float x, y, r;
-    int type;
-    int data; 
-};
-
-extern VirtualButtonDef g_mobileButtons[];
-extern const int g_numMobileButtons;
-
-struct VirtualTouchRenderState {
-    bool active;
-    float currX, currY;
-};
-extern VirtualTouchRenderState g_mobileRenderState[32];
-#endif
+#include <Poseidon/Input/AndroidTouch.hpp>
 
 namespace Poseidon::Dev {
 namespace DebugOverlay {
 
 #ifdef __ANDROID__
 static void DrawMobileControls() {
-    bool inGameplay = GApp && GApp->IsInGameplay();
+    if (!::g_mobileTouchControlsVisible)
+        return;
+
+    bool inGameplay = SDLInput_IsGameplayTouchActive();
 
     ImDrawList* draw = ImGui::GetBackgroundDrawList();
     ImGuiIO& io = ImGui::GetIO();
     float w = io.DisplaySize.x;
     float h = io.DisplaySize.y;
+    ImFont* font = ImGui::GetFont();
 
-    for (int i = 0; i < g_numMobileButtons; ++i) {
-        float bx = g_mobileButtons[i].x * w;
-        float by = g_mobileButtons[i].y * h;
-        float br = g_mobileButtons[i].r * h; // radius scales with height
-        
-        if (!inGameplay && g_mobileButtons[i].data != SDL_SCANCODE_ESCAPE) continue;
+    int numButtons = 0;
+    const VirtualButtonDef* buttons = SDLInput_GetActiveMobileButtons(numButtons);
+    for (int i = 0; i < numButtons; ++i) {
+        const auto& btn = buttons[i];
+        const auto& state = ::g_mobileRenderState[i];
 
-        if (!::g_mobileRenderState[i].active) {
-            draw->AddCircleFilled(ImVec2(bx, by), br, IM_COL32(255, 255, 255, 40));
-            draw->AddCircle(ImVec2(bx, by), br, IM_COL32(255, 255, 255, 80));
-            float fontSize = ImGui::GetFontSize() * 1.5f;
-            ImVec2 txtSize = ImGui::GetFont()->CalcTextSizeA(fontSize, FLT_MAX, 0.0f, g_mobileButtons[i].name);
-            draw->AddText(ImGui::GetFont(), fontSize, ImVec2(bx - txtSize.x*0.5f, by - txtSize.y*0.5f), IM_COL32(255, 255, 255, 200), g_mobileButtons[i].name);
-        } else {
-            draw->AddCircleFilled(ImVec2(bx, by), br, IM_COL32(255, 255, 255, 60));
-            draw->AddCircle(ImVec2(bx, by), br, IM_COL32(255, 255, 255, 100));
-            float cx = ::g_mobileRenderState[i].currX * w;
-            float cy = ::g_mobileRenderState[i].currY * h;
-            
-            float dx = cx - bx; float dy = cy - by;
-            float dist = sqrt(dx*dx + dy*dy);
-            if (dist > br) { cx = bx + (dx/dist)*br; cy = by + (dy/dist)*br; }
-            
-            draw->AddCircleFilled(ImVec2(cx, cy), br * 0.6f, IM_COL32(255, 255, 255, 150));
+        if (!inGameplay && btn.data != SDL_SCANCODE_ESCAPE)
+            continue;
+
+        float bx = btn.x * w;
+        float by = btn.y * h;
+        float br = btn.r * h; // radius scales with height
+
+        const bool isPressed = state.active || (btn.type == VB_TOGGLE && state.toggled);
+
+        // Subtle tactical color coding by button role
+        ImU32 fillCol = isPressed ? IM_COL32(30, 40, 50, 150) : IM_COL32(15, 20, 26, 105);
+        ImU32 ringCol = isPressed ? IM_COL32(255, 255, 255, 190) : IM_COL32(235, 240, 245, 115);
+        if (btn.type == VB_FIRE_LOOK) {
+            fillCol = isPressed ? IM_COL32(180, 45, 40, 155) : IM_COL32(110, 28, 25, 105);
+            ringCol = isPressed ? IM_COL32(255, 130, 120, 210) : IM_COL32(235, 95, 85, 145);
+        } else if (btn.type == VB_TOGGLE && state.toggled) {
+            fillCol = IM_COL32(35, 120, 75, 150);
+            ringCol = IM_COL32(110, 240, 165, 210);
+        } else if (btn.type == VB_ADS_LOOK || btn.type == VB_ZOOM_LOOK || btn.type == VB_ACTION) {
+            ringCol = isPressed ? IM_COL32(150, 215, 255, 210) : IM_COL32(130, 185, 220, 135);
         }
+
+        draw->AddCircleFilled(ImVec2(bx, by), br, fillCol, 32);
+        draw->AddCircle(ImVec2(bx, by), br, ringCol, 32, isPressed ? 2.2f : 1.5f);
+
+        if (btn.type == VB_WASD) {
+            // Virtual thumbstick: inner deadzone ring + 4 cardinal ticks + clamped knob
+            draw->AddCircle(ImVec2(bx, by), br * 0.35f, IM_COL32(255, 255, 255, 55), 24, 1.0f);
+            float tickIn = br * 0.78f;
+            float tickOut = br * 0.94f;
+            draw->AddLine(ImVec2(bx, by - tickOut), ImVec2(bx, by - tickIn), IM_COL32(255, 255, 255, 90), 1.5f);
+            draw->AddLine(ImVec2(bx, by + tickIn), ImVec2(bx, by + tickOut), IM_COL32(255, 255, 255, 90), 1.5f);
+            draw->AddLine(ImVec2(bx - tickOut, by), ImVec2(bx - tickIn, by), IM_COL32(255, 255, 255, 90), 1.5f);
+            draw->AddLine(ImVec2(bx + tickIn, by), ImVec2(bx + tickOut, by), IM_COL32(255, 255, 255, 90), 1.5f);
+
+            float kx = state.active ? state.currX * w : bx;
+            float ky = state.active ? state.currY * h : by;
+            float dx = kx - bx;
+            float dy = ky - by;
+            float dist = std::sqrt(dx * dx + dy * dy);
+            if (dist > br) {
+                kx = bx + (dx / dist) * br;
+                ky = by + (dy / dist) * br;
+            }
+            draw->AddCircleFilled(ImVec2(kx, ky), br * 0.42f,
+                                  state.active ? IM_COL32(255, 255, 255, 175) : IM_COL32(255, 255, 255, 80), 24);
+        } else {
+            if (state.active) {
+                float cx = state.currX * w;
+                float cy = state.currY * h;
+                float dx = cx - bx;
+                float dy = cy - by;
+                float dist = std::sqrt(dx * dx + dy * dy);
+                if (dist > br) {
+                    cx = bx + (dx / dist) * br;
+                    cy = by + (dy / dist) * br;
+                }
+                draw->AddCircleFilled(ImVec2(cx, cy), br * 0.45f, IM_COL32(255, 255, 255, 110), 24);
+            }
+
+            float fontSize = std::clamp(br * 0.45f, 16.0f, 64.0f);
+            ImVec2 txtSize = font->CalcTextSizeA(fontSize, FLT_MAX, 0.0f, btn.name);
+            ImVec2 txtPos(bx - txtSize.x * 0.5f, by - txtSize.y * 0.5f);
+            draw->AddText(font, fontSize, ImVec2(txtPos.x + 1.0f, txtPos.y + 1.0f), IM_COL32(0, 0, 0, 180), btn.name);
+            draw->AddText(font, fontSize, txtPos, isPressed ? IM_COL32(255, 255, 255, 245) : IM_COL32(245, 245, 245, 210), btn.name);
+        }
+    }
+}
+
+static void DrawRadialMenu() {
+    if (!::g_radialMenuState.open || ::g_radialMenuState.waitingForSubmenu || ::g_radialMenuState.numSlices <= 0)
+        return;
+    const int numSlices = ::g_radialMenuState.numSlices;
+    if (!GApp || !GApp->IsInGameplay()) {
+        ::g_radialMenuState.open = false;
+        ::g_radialMenuState.selectedSlice = -1;
+        return;
+    }
+
+    ImDrawList* draw = ImGui::GetForegroundDrawList();
+    ImGuiIO& io = ImGui::GetIO();
+    ImFont* font = ImGui::GetFont();
+    const float w = io.DisplaySize.x;
+    const float h = io.DisplaySize.y;
+    const ImVec2 center(w * 0.5f, h * 0.5f);
+    const float outerR = h * 0.42f;
+    const float innerR = outerR * 0.18f;
+
+    constexpr float kTwoPi = 6.28318530718f;
+    constexpr float kHalfPi = 1.57079632679f;
+    constexpr int kArcSteps = 10;
+    const float sliceAngle = kTwoPi / static_cast<float>(numSlices);
+
+    for (int i = 0; i < numSlices; ++i) {
+        const float a0 = -kHalfPi - sliceAngle * 0.5f + static_cast<float>(i) * sliceAngle;
+        const float a1 = a0 + sliceAngle;
+        const bool selected = (i == ::g_radialMenuState.selectedSlice);
+
+        ImVec2 poly[kArcSteps + 2];
+        poly[0] = center;
+        for (int s = 0; s <= kArcSteps; ++s) {
+            const float a = a0 + (a1 - a0) * (static_cast<float>(s) / static_cast<float>(kArcSteps));
+            poly[s + 1] = ImVec2(center.x + std::cos(a) * outerR, center.y + std::sin(a) * outerR);
+        }
+
+        const ImU32 fillCol = selected ? IM_COL32(215, 175, 45, 185) : IM_COL32(25, 30, 36, 165);
+        draw->AddConvexPolyFilled(poly, kArcSteps + 2, fillCol);
+    }
+
+    // Spoke dividers & outer border matching the radial wheel design
+    for (int i = 0; i < numSlices; ++i) {
+        const float a0 = -kHalfPi - sliceAngle * 0.5f + static_cast<float>(i) * sliceAngle;
+        const ImVec2 pIn(center.x + std::cos(a0) * innerR, center.y + std::sin(a0) * innerR);
+        const ImVec2 pOut(center.x + std::cos(a0) * outerR, center.y + std::sin(a0) * outerR);
+        draw->AddLine(pIn, pOut, IM_COL32(235, 240, 245, 200), 2.0f);
+    }
+    draw->AddCircle(center, outerR, IM_COL32(240, 245, 250, 220), 48, 3.0f);
+    draw->AddCircleFilled(center, innerR, IM_COL32(20, 24, 28, 210), 24);
+    draw->AddCircle(center, innerR, IM_COL32(235, 240, 245, 180), 24, 1.8f);
+
+    const float labelFontSize = std::clamp(outerR * 0.13f, 20.0f, 52.0f);
+    for (int i = 0; i < numSlices; ++i) {
+        const float mid = -kHalfPi + static_cast<float>(i) * sliceAngle;
+        const float lx = center.x + std::cos(mid) * (outerR * 0.64f);
+        const float ly = center.y + std::sin(mid) * (outerR * 0.64f);
+        const char* label = "";
+        if (::g_radialMenuState.kind == RadialKind::Action || ::g_radialMenuState.kind == RadialKind::SquadSub)
+            label = ::g_radialMenuState.actionLabels[i];
+        else if (::g_radialMenuState.kind == RadialKind::SquadRoot)
+            label = ::g_squadRadialSlices[i].label;
+        else
+            label = ::g_radialSlices[i].label;
+        const ImVec2 sz = font->CalcTextSizeA(labelFontSize, FLT_MAX, 0.0f, label);
+        const ImVec2 pos(lx - sz.x * 0.5f, ly - sz.y * 0.5f);
+        const bool selected = (i == ::g_radialMenuState.selectedSlice);
+        draw->AddText(font, labelFontSize, ImVec2(pos.x + 1.0f, pos.y + 1.0f), IM_COL32(0, 0, 0, 210), label);
+        draw->AddText(font, labelFontSize, pos,
+                      selected ? IM_COL32(255, 255, 255, 255) : IM_COL32(235, 240, 245, 230), label);
+    }
+
+    // Center "Cancel" / "Back" hint
+    const char* cancelLabel = "";
+    if (::g_radialMenuState.selectedSlice < 0)
+        cancelLabel = (::g_radialMenuState.kind == RadialKind::SquadSub) ? "Back" : "Cancel";
+    if (cancelLabel[0] != '\0') {
+        const float cSize = std::clamp(innerR * 0.44f, 16.0f, 36.0f);
+        const ImVec2 sz = font->CalcTextSizeA(cSize, FLT_MAX, 0.0f, cancelLabel);
+        draw->AddText(font, cSize, ImVec2(center.x - sz.x * 0.5f, center.y - sz.y * 0.5f),
+                      IM_COL32(235, 240, 245, 200), cancelLabel);
     }
 }
 #endif
@@ -1845,6 +1974,7 @@ void NewFrame()
     
 #ifdef __ANDROID__
     DrawMobileControls();
+    DrawRadialMenu();
 #endif
 
     if (s_visible)

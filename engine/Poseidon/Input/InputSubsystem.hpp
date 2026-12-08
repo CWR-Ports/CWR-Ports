@@ -216,6 +216,8 @@ class InputSubsystem
     // action in the given Controls UI category.  Other categories'
     // bindings are left untouched.  Caller persists via SaveKeys().
     void ResetCategoryDefaults(ControlsCategory cat);
+    /// Restores both keyboard/mouse defaults and context-specific gamepad defaults.
+    void ResetAllDefaults();
 
     // Binding detection — hardware polling for rebind UI
     bool GetMouseButtonToDo(int i) const;

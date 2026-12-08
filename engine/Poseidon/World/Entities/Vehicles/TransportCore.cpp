@@ -1346,20 +1346,20 @@ CursorMode Transport::GetCursorRelMode(CameraType camType) const
         {
             if (camType == CamInternal || camType == CamExternal)
             {
+                if (input.IsLookAroundEnabled())
+                {
+                    return CMouseAbs;
+                }
                 if (IsVirtual(camType))
                 {
                     if (input.IsJoystickActive())
                     {
                         return CMouseRel;
                     }
-                    if (!input.IsMouseCursorActive() || !input.IsMouseTurnActive() && !input.IsLookAroundEnabled())
+                    if (!input.IsMouseCursorActive() || !input.IsMouseTurnActive())
                     {
                         return CKeyboard;
                     }
-                }
-                if (input.IsLookAroundEnabled())
-                {
-                    return CursorMouseModeDetect();
                 }
                 return CMouseAbs;
             }
@@ -1375,6 +1375,10 @@ CursorMode Transport::GetCursorRelMode(CameraType camType) const
     }
     if (camType == CamInternal || camType == CamExternal)
     {
+        if (input.IsLookAroundEnabled())
+        {
+            return CMouseAbs;
+        }
         return CursorMouseModeDetect();
     }
     else if (camType == CamGunner)

@@ -49,8 +49,7 @@ bool ControlsPage::OnNav(OptionsShell& shell, int idc)
             auto onYes = []()
             {
                 auto& sub = InputSubsystem::Instance();
-                for (int c = 0; c < ControlsCategoryCount; ++c)
-                    sub.ResetCategoryDefaults((ControlsCategory)c);
+                sub.ResetAllDefaults();
                 sub.SaveKeys();
             };
             shell.PushPage(std::make_unique<ConfirmPage>(

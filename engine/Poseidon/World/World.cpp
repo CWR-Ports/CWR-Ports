@@ -953,6 +953,7 @@ void World::Simulate(float deltaT, bool& enableDraw)
                     float headChange = noAccDeltaT * headSpeed;
                     float diveChange = noAccDeltaT * diveSpeed;
                     if (!cameraVehicle->IsContinuous(_camType) && !cameraVehicle->IsExternal(_camType) &&
+                        !input.IsLookAroundEnabled() &&
                         (cameraVehicle->GetCursorRelMode(_camType) == CKeyboard || input.IsJoystickActive()))
                     {
                         headChange = 0;
