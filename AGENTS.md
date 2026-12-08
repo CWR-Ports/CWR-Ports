@@ -37,7 +37,8 @@ Project guide for AI agents and contributors working on **Ixee-CWR-Ports** (`por
 1. **GLES32 performance & particle lag (active):** Use `--dev` (`PERF:` frame breakdown exported via Launcher `.zip` log bundle) on target Android devices to isolate CPU draw/buffer-upload vs GPU fragment overdraw bottlenecks—specifically **particle lag** (smoke, dust, explosions) on `port/android-arm64`.
 2. **Touch & controller customization / de-hardcoding (planned):**
    - Add **touch controls customization** (per-layout button position, scale, and visibility).
-   - **Expose more controller actions/thresholds to in-game rebinding** and **remove hardcoded controller chords/buttons** from `InputProcessingSdl.cpp` into the shared profile/GUI rebinding system.
+   - Add **gyroscope aim support** for touch/handheld play (sensitivity, deadzone, ADS/always-on toggle, axis inversion).
+   - **Expose more controller actions/thresholds to in-game rebinding** and **remove hardcoded controller chords/buttons/radial wheel bindings** from `InputProcessingSdl.cpp` into the shared profile/GUI rebinding system.
 3. **Vulkan (`PoseidonVK`) bring-up (active on `port/poseidonvk`):**
    - `PrepareTriangle()` fixed notebook/sky/object text issues, but **mud-like textures in sky and terrain except at specific camera angles** remain—investigate `VkSampler` LOD/mip bias, `TextBankVK` mip selection, and `PrepareTriangle`/`DrawSection` shader/depth-bias state.
 4. **Multiplayer / Master Server on Android (planned):** Configure Android TLS CA certificate paths (`CURLOPT_CAPATH` or bundled CA) for `libcurl` so HTTPS requests to `https://papa-bear.cz` verify cleanly.
