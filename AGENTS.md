@@ -34,9 +34,13 @@ Project guide for AI agents and contributors working on **Ixee-CWR-Ports** (`por
 
 ## 4. Current Plans & Priorities
 
-1. **GLES32 performance profiling (active):** Use `--dev` (`PERF:` frame breakdown exported via Launcher `Export .txt`) on target Android devices (e.g., Snapdragon 8s Gen 4) to isolate CPU vs GPU/driver bottlenecks in map/gameplay rendering.
-2. **Controller & touch UX (active):** Auto-hide touch controls when a controller is active (re-showing on touch), plus planned radial menus for utilities/action menu to make gameplay controller-friendly and declutter the touchscreen HUD.
-3. **Vulkan (`PoseidonVK`) investigation (planned):** Evaluate completing/restoring a Vulkan backend after GLES32 profiling clarifies how much overhead is GLES driver vs engine-side.
+1. **GLES32 performance & particle lag (active):** Use `--dev` (`PERF:` frame breakdown exported via Launcher `.zip` log bundle) on target Android devices to isolate CPU draw/buffer-upload vs GPU fragment overdraw bottlenecks—specifically **particle lag** (smoke, dust, explosions) on `port/android-arm64`.
+2. **Touch & controller customization / de-hardcoding (planned):**
+   - Add **touch controls customization** (per-layout button position, scale, and visibility).
+   - **Expose more controller actions/thresholds to in-game rebinding** and **remove hardcoded controller chords/buttons** from `InputProcessingSdl.cpp` into the shared profile/GUI rebinding system.
+3. **Vulkan (`PoseidonVK`) bring-up (active on `port/poseidonvk`):**
+   - `PrepareTriangle()` fixed notebook/sky/object text issues, but **mud-like textures in sky and terrain except at specific camera angles** remain—investigate `VkSampler` LOD/mip bias, `TextBankVK` mip selection, and `PrepareTriangle`/`DrawSection` shader/depth-bias state.
+4. **Multiplayer / Master Server on Android (planned):** Configure Android TLS CA certificate paths (`CURLOPT_CAPATH` or bundled CA) for `libcurl` so HTTPS requests to `https://papa-bear.cz` verify cleanly.
 
 ## 5. Key Architecture & File Map
 
