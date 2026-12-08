@@ -47,8 +47,11 @@ else()
         -Wl,--start-group
         Poseidon PoseidonOpenAL
         -Wl,--end-group
-        pthread dl
+        dl
     )
+    if(NOT ANDROID)
+        target_link_libraries(PoseidonStudioTests PRIVATE pthread)
+    endif()
 endif()
 
 target_include_directories(PoseidonStudioTests PRIVATE

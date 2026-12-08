@@ -7,6 +7,7 @@ Run after every upstream merge/rebase burst to catch regressions early.
 from __future__ import annotations
 
 import json
+import math
 import re
 import subprocess
 import sys
@@ -58,11 +59,17 @@ def check_android_guards(errors: list[str]) -> None:
     for flag in ("-fsigned-char", "-fno-strict-aliasing"):
         if flag not in root_cmake:
             errors.append(f"CMakeLists.txt: missing critical Android/ARM64 flag {flag}")
-    if "PoseidonGLES32" not in root_cmake:
-        errors.append("CMakeLists.txt: missing PoseidonGLES32 subdirectory")
+    if "if(ANDROID)" not in root_cmake or "if(TRUE)" in root_cmake:
+        errors.append("CMakeLists.txt: expected if(ANDROID) (not if(TRUE)) for PoseidonGLES32")
+    if "\nadd_subdirectory(tests/unit/apps/Studio)" in root_cmake:
+        errors.append("CMakeLists.txt: tests/unit/apps/Studio must be guarded by if(BUILD_TESTING)")
+
+    gles_cmake = read_text("engine/PoseidonGLES32/CMakeLists.txt")
+    if "CXX_STANDARD 20" not in gles_cmake:
+        errors.append("engine/PoseidonGLES32/CMakeLists.txt: expected CXX_STANDARD 20")
 
     winmain = read_text("apps/cwr/Game/WinMain.cpp")
-    for token in ("__ANDROID__", "SDL_GetPrefPath", "TMPDIR"):
+    for token in ("__ANDROID__", "SDL_GetPrefPath", "TMPDIR", "std::atomic", "std::mutex"):
         if token not in winmain:
             errors.append(f"apps/cwr/Game/WinMain.cpp: missing {token} handling")
 
@@ -94,24 +101,60 @@ def check_vcpkg(errors: list[str]) -> None:
         errors.append("vcpkg.json: curl should use mbedtls for Android cross-compilation")
 
 
-def check_touch_odr(warnings: list[str]) -> None:
+def check_touch_odr(errors: list[str]) -> None:
+    if not (ROOT / "engine/Poseidon/Input/AndroidTouch.hpp").is_file():
+        errors.append("Missing shared header engine/Poseidon/Input/AndroidTouch.hpp")
+        return
+
     touch_files = [
         "engine/Poseidon/Input/InputProcessingSdl.cpp",
         "engine/PoseidonGLES32/SDLEventWindow.hpp",
         "engine/Poseidon/Dev/Debug/DebugOverlay.cpp",
     ]
-    defs: dict[str, str] = {}
-    struct_re = re.compile(r"struct VirtualButtonDef\s*\{(.*?)\};", re.S)
+    struct_re = re.compile(r"struct VirtualButtonDef\s*\{")
     for rel in touch_files:
-        m = struct_re.search(read_text(rel))
-        if m:
-            norm = " ".join(m.group(1).split())
-            defs[rel] = norm
-    if len(set(defs.values())) > 1:
-        warnings.append(
-            "ODR mismatch: VirtualButtonDef differs across "
-            + ", ".join(defs.keys())
-        )
+        text = read_text(rel)
+        if "Poseidon/Input/AndroidTouch.hpp" not in text:
+            errors.append(f"{rel}: must include <Poseidon/Input/AndroidTouch.hpp>")
+        if struct_re.search(text):
+            errors.append(f"ODR violation: duplicate VirtualButtonDef definition in {rel}")
+
+    # Verify each touch layout's bounds, array capacity (<= 32), and zero overlaps at 16:9 & 20:9
+    input_sdl = read_text("engine/Poseidon/Input/InputProcessingSdl.cpp")
+    layout_re = re.compile(
+        r'VirtualButtonDef\s+(\w+)\s*\[\s*\]\s*=\s*\{(.*?)\};',
+        re.DOTALL,
+    )
+    btn_re = re.compile(
+        r'\{\s*"([^"]+)"\s*,\s*([0-9.]+)f\s*,\s*([0-9.]+)f\s*,\s*([0-9.]+)f\s*,',
+    )
+    layouts = list(layout_re.finditer(input_sdl))
+    if not layouts:
+        errors.append("InputProcessingSdl.cpp: failed to parse VirtualButtonDef[] layouts")
+        return
+
+    for lm in layouts:
+        layout_name = lm.group(1)
+        buttons = [
+            (m.group(1), float(m.group(2)), float(m.group(3)), float(m.group(4)))
+            for m in btn_re.finditer(lm.group(2))
+        ]
+        if not buttons:
+            errors.append(f"InputProcessingSdl.cpp: empty layout {layout_name}[]")
+            continue
+        if len(buttons) > 32:
+            errors.append(f"InputProcessingSdl.cpp: {layout_name} ({len(buttons)}) exceeds g_mobileRenderState[32]")
+
+        for aspect in (16.0 / 9.0, 20.0 / 9.0):
+            for i, (n1, x1, y1, r1) in enumerate(buttons):
+                if not (0.0 < x1 < 1.0 and 0.0 < y1 < 1.0):
+                    errors.append(f"{layout_name}: touch button '{n1}' out of bounds: ({x1}, {y1})")
+                for n2, x2, y2, r2 in buttons[i + 1 :]:
+                    dist = math.hypot((x1 - x2) * aspect, y1 - y2)
+                    if dist < (r1 + r2) * 0.98:
+                        errors.append(
+                            f"{layout_name}: touch button overlap at aspect {aspect:.2f}: '{n1}' and '{n2}' (dist={dist:.3f} < {r1 + r2:.3f})"
+                        )
 
 
 def main() -> int:
@@ -122,7 +165,7 @@ def main() -> int:
     check_android_targets(errors)
     check_android_guards(errors)
     check_vcpkg(errors)
-    check_touch_odr(warnings)
+    check_touch_odr(errors)
 
     for w in warnings:
         print(f"[WARN] {w}")

@@ -2,9 +2,9 @@ name: Android CI
 
 on:
   push:
-    branches: [ "port/android-arm64", "main" ]
+    branches: [ "port/android-arm64" ]
   pull_request:
-    branches: [ "port/android-arm64", "main" ]
+    branches: [ "port/android-arm64" ]
   workflow_dispatch:
 
 permissions:
@@ -29,6 +29,8 @@ jobs:
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
 
       - name: Setup Android NDK
         run: |
@@ -48,9 +50,38 @@ jobs:
         with:
           gradle-version: '8.4'
 
+      - name: Setup ccache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: android-arm64-${{ github.sha }}
+          restore-keys: android-arm64-
+
+      - name: Restore persistent debug keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            mkdir -p "$HOME/.android"
+            printf '%s' "$KEYSTORE_B64" | base64 -d > "$HOME/.android/debug.keystore"
+            keytool -list -v -keystore "$HOME/.android/debug.keystore" -storepass android | grep -E "Alias name|SHA256:" || true
+          else
+            echo "WARNING: ANDROID_DEBUG_KEYSTORE_B64 is empty!"
+          fi
+
       - name: Build APK (Debug)
         working-directory: android
-        run: gradle assembleDebug
+        run: |
+          gradle assembleDebug
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs app/build/outputs/apk/debug/app-debug.apk | grep -E "SHA-256|Signer"
+
+      - name: Refresh android-latest tag & release date
+        if: github.event_name == 'push' && github.ref == 'refs/heads/port/android-arm64'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete android-latest --yes || true
+          git tag -f android-latest
+          git push -f origin android-latest
 
       - name: Release APK
         uses: softprops/action-gh-release@v2
@@ -59,4 +90,5 @@ jobs:
           tag_name: android-latest
           name: "Latest Android Build"
           files: android/app/build/outputs/apk/debug/app-debug.apk
-          prerelease: true
+          prerelease: false
+          make_latest: true
