@@ -17,9 +17,11 @@ struct GamepadState
     bool stickButtonsToDo[N_JOYSTICK_BUTTONS] = {};
 
     float stickAxis[N_JOYSTICK_AXES] = {};
+    float stickAxisOld[N_JOYSTICK_AXES] = {};
 
     // Configuration (persisted to UserInfo.cfg)
     bool enabled = true;
+    bool reverseYStick = false;
     float deadzoneStick = 0.21f;
     float deadzoneTrigger = 0.10f;
     float lookSensitivity = 1.0f;

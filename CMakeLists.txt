@@ -6,6 +6,12 @@ project(CWR
     DESCRIPTION "Arma: Cold War Assault - Remastered"
 )
 
+find_program(CCACHE_EXE ccache)
+if(CCACHE_EXE)
+    set(CMAKE_C_COMPILER_LAUNCHER "${CCACHE_EXE}")
+    set(CMAKE_CXX_COMPILER_LAUNCHER "${CCACHE_EXE}")
+endif()
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -66,6 +72,13 @@ endif()
 # absolute path). So leave clang-cl's default absolute __FILE__ alone.
 if(NOT CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
     add_compile_options(-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=)
+endif()
+
+if(CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+    add_compile_options($<$<CONFIG:Release>:/Zi>)
+    add_link_options($<$<CONFIG:Release>:/DEBUG>)
+else()
+    add_compile_options($<$<CONFIG:Release>:-g>)
 endif()
 
 # Global warning suppressions for legacy codebase and intentional patterns
@@ -161,7 +174,7 @@ find_package(enkiTS CONFIG REQUIRED)
 # dist/<preset>/{game,viewer,tools} - auto-create on build
 get_filename_component(PRESET_NAME "${CMAKE_BINARY_DIR}" NAME)
 set(DIST_PRESET_NAME "${PRESET_NAME}")
-if(DIST_PRESET_NAME MATCHES "^(win|linux)-([^-]+)(-(.*))?$")
+if(DIST_PRESET_NAME MATCHES "^(win|macos|linux)-([^-]+)(-(.*))?$")
     set(_dist_platform "${CMAKE_MATCH_1}")
     set(_dist_arch "${CMAKE_MATCH_2}")
     set(_dist_suffix "${CMAKE_MATCH_4}")
@@ -175,11 +188,19 @@ if(DIST_PRESET_NAME MATCHES "^(win|linux)-([^-]+)(-(.*))?$")
     else()
         set(DIST_PRESET_NAME "${_dist_arch}-${_dist_platform}")
     endif()
+elseif(DIST_PRESET_NAME MATCHES "^steamrt4-([^-]+)-clang(-(.*))?$")
+    set(_dist_arch "${CMAKE_MATCH_1}")
+    set(_dist_suffix "${CMAKE_MATCH_3}")
+    if(_dist_suffix)
+        set(DIST_PRESET_NAME "${_dist_arch}-steamrt4-${_dist_suffix}")
+    else()
+        set(DIST_PRESET_NAME "${_dist_arch}-steamrt4")
+    endif()
 endif()
 set(DIST_DIR "${CMAKE_SOURCE_DIR}/dist/${DIST_PRESET_NAME}")
 
 add_subdirectory(engine/Poseidon)
-if(TRUE)
+if(ANDROID)
     add_subdirectory(engine/PoseidonGLES32)
 else()
     add_subdirectory(engine/PoseidonGL33)
@@ -210,8 +231,9 @@ add_subdirectory(apps/tools/Tools)
 add_subdirectory(apps/tools/TcPbo)
 add_subdirectory(apps/tools/TcLister)
 add_subdirectory(apps/tools/Studio)
-# tests/unit/apps/Studio's ImGui-Test-Engine UI suite is quarantined under
-# License-restricted UI test sources are not part of this public tree.
+if(BUILD_TESTING)
+    add_subdirectory(tests/unit/apps/Studio)
+endif()
 add_subdirectory(apps/tetris/Tetris)
 if(BUILD_TESTING)
     add_subdirectory(tests/unit/apps/Tetris)
@@ -367,18 +389,22 @@ endif()
 # Python lint targets (ruff via uv, optional)
 find_program(UV_EXE NAMES uv)
 set(BLENDER_ADDON_DIR ${CMAKE_SOURCE_DIR}/apps/tools/BlenderAddon)
+set(BLENDER_PYTHON_LINT_PATHS ${BLENDER_ADDON_DIR}/io_import_p3d)
+if(EXISTS ${CMAKE_SOURCE_DIR}/tests/BlenderAddon)
+    list(APPEND BLENDER_PYTHON_LINT_PATHS ${CMAKE_SOURCE_DIR}/tests/BlenderAddon)
+endif()
 
 if(UV_EXE AND EXISTS ${BLENDER_ADDON_DIR}/pyproject.toml)
     add_custom_target(PythonLint
-        COMMAND ${UV_EXE} run ruff check ${BLENDER_ADDON_DIR}/io_import_p3d ${CMAKE_SOURCE_DIR}/tests/BlenderAddon
-        COMMAND ${UV_EXE} run ruff format --check ${BLENDER_ADDON_DIR}/io_import_p3d ${CMAKE_SOURCE_DIR}/tests/BlenderAddon
+        COMMAND ${UV_EXE} run ruff check ${BLENDER_PYTHON_LINT_PATHS}
+        COMMAND ${UV_EXE} run ruff format --check ${BLENDER_PYTHON_LINT_PATHS}
         WORKING_DIRECTORY ${BLENDER_ADDON_DIR}
         COMMENT "Checking Python formatting and lint (ruff)"
         VERBATIM
     )
     add_custom_target(PythonLintFix
-        COMMAND ${UV_EXE} run ruff format ${BLENDER_ADDON_DIR}/io_import_p3d ${CMAKE_SOURCE_DIR}/tests/BlenderAddon
-        COMMAND ${UV_EXE} run ruff check --fix ${BLENDER_ADDON_DIR}/io_import_p3d ${CMAKE_SOURCE_DIR}/tests/BlenderAddon
+        COMMAND ${UV_EXE} run ruff format ${BLENDER_PYTHON_LINT_PATHS}
+        COMMAND ${UV_EXE} run ruff check --fix ${BLENDER_PYTHON_LINT_PATHS}
         WORKING_DIRECTORY ${BLENDER_ADDON_DIR}
         COMMENT "Formatting Python sources with ruff"
         VERBATIM

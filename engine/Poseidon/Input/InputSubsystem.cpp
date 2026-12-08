@@ -52,9 +52,9 @@ ContextList ContextsForCategory(ControlsCategory cat)
     static constexpr InputContext pilot[] = {InputContext::HeliPilot, InputContext::PlanePilot};
     static constexpr InputContext gunner[] = {InputContext::TankGunner, InputContext::Gunner};
     static constexpr InputContext common[] = {
-        InputContext::Menu,       InputContext::Infantry,  InputContext::CarDriver, InputContext::TankDriver,
+        InputContext::Menu,       InputContext::Infantry,  InputContext::CarDriver,  InputContext::TankDriver,
         InputContext::TankGunner, InputContext::HeliPilot, InputContext::PlanePilot, InputContext::ShipDriver,
-        InputContext::Gunner,     InputContext::Spectator, InputContext::Map,       InputContext::Chat,
+        InputContext::Gunner,     InputContext::Spectator, InputContext::Map,        InputContext::Chat,
         InputContext::Editor,
     };
 
@@ -371,7 +371,7 @@ static float QueryProfileCode(const Input& in, InputCode code, bool checkFocus)
     }
 }
 
-static bool QueryProfileCodeToDo(Input& in, InputCode code, bool reset, bool checkFocus)
+static bool QueryProfileCodeToDo(Input& in, InputCode code, bool reset, bool checkFocus, float scale = 1.0f)
 {
     if (!code.valid())
         return false;
@@ -397,6 +397,17 @@ static bool QueryProfileCodeToDo(Input& in, InputCode code, bool reset, bool che
                 if (reset)
                     in.gamepad.stickPovToDo[value] = false;
                 return ret;
+            }
+        case INPUT_DEVICE_STICK_AXIS:
+            if (checkFocus && in.gameFocusLost > 0)
+                return false;
+            if (value < 0 || value >= N_JOYSTICK_AXES)
+                return false;
+            {
+                constexpr float kAxisToDoThreshold = 0.35f;
+                const float cur = in.gamepad.stickAxis[value] * scale;
+                const float old = in.gamepad.stickAxisOld[value] * scale;
+                return cur >= kAxisToDoThreshold && old < kAxisToDoThreshold;
             }
         default:
             return false;
@@ -445,12 +456,8 @@ static float QueryProfileAction(const Input& in, const InputProfile& profile, Us
     return sum;
 }
 
-static bool QueryProfileActionToDo(Input& in,
-                                   const InputProfile& profile,
-                                   UserAction action,
-                                   bool& actionDone,
-                                   bool reset,
-                                   bool checkFocus)
+static bool QueryProfileActionToDo(Input& in, const InputProfile& profile, UserAction action, bool& actionDone,
+                                   bool reset, bool checkFocus)
 {
     if (actionDone && in.actionDone[action])
         return false;
@@ -465,7 +472,7 @@ static bool QueryProfileActionToDo(Input& in,
     {
         if (!ProfileModifierHeld(in, binding.modifier, checkFocus))
             continue;
-        if (QueryProfileCodeToDo(in, binding.code, false, checkFocus))
+        if (QueryProfileCodeToDo(in, binding.code, false, checkFocus, binding.scale))
             found = true;
     }
     return found;
@@ -495,6 +502,8 @@ void InputSubsystem::ComputeMovementState()
     GInput.keyboard.cheat1 = cheat1;
     GInput.keyboard.cheat2 = cheat2;
 #endif
+
+    GInput.keyboard.cheatEntryTrigger = GetAction(UACheatEntry, false) > 0.0f;
 
     moveLeft_ = 0;
     moveRight_ = 0;
@@ -552,14 +561,17 @@ void InputSubsystem::ComputeMovementState()
             lookAroundEnabled_ = lookAroundToggled_;
 
         if (oldLookAround != lookAroundEnabled_)
+        {
             freelookChanged_ = true;
+            if (oldLookAround && !lookAroundEnabled_)
+                GInput.cursor.aimDeltaX = GInput.cursor.aimDeltaY = GInput.cursor.aimDeltaZ = 0;
+        }
 
         moveUp_ += GetAction(UAMoveUp, true);
         moveDown_ += GetAction(UAMoveDown, true);
         moveLeft_ += GetAction(UAMoveLeft, true);
         moveRight_ += GetAction(UAMoveRight, true);
     }
-
 }
 
 void InputSubsystem::SyncToGInput()
@@ -611,6 +623,20 @@ bool InputSubsystem::GetActionToDo(UserAction action, bool reset, bool checkFocu
     if (idx < 0 || idx >= kNumContexts)
         return false;
     return QueryProfileActionToDo(GInput, profiles_[idx], action, actionDoneByContext_[idx][action], reset, checkFocus);
+}
+
+float InputSubsystem::GetMoveForward(InputContext ctx) const
+{
+    // Turbo held promotes MoveForward into fast-forward, so bare forward is zero.
+    return GetAction(ctx, UATurbo) > 0 ? 0.0f : GetAction(ctx, UAMoveForward);
+}
+
+float InputSubsystem::GetMoveFastForward(InputContext ctx) const
+{
+    float fast = GetAction(ctx, UAMoveFastForward);
+    if (GetAction(ctx, UATurbo) > 0)
+        fast += GetAction(ctx, UAMoveForward);
+    return fast;
 }
 
 bool InputSubsystem::IsKeyDown(SDL_Scancode sc) const
@@ -985,14 +1011,14 @@ float InputSubsystem::GetKey(int packedKey, bool checkFocus) const
 {
     const int value = InputBindingValue(packedKey);
     return InputBindingIsDoubleTap(packedKey) ? QueryDoubleTapKey(GInput, value, checkFocus)
-                                             : QueryKey(GInput, value, checkFocus);
+                                              : QueryKey(GInput, value, checkFocus);
 }
 
 bool InputSubsystem::GetKeyToDo(int packedKey, bool reset, bool checkFocus)
 {
     const int value = InputBindingValue(packedKey);
     return InputBindingIsDoubleTap(packedKey) ? QueryDoubleTapKeyToDo(GInput, value, reset, checkFocus)
-                                             : QueryKeyToDo(GInput, value, reset, checkFocus);
+                                              : QueryKeyToDo(GInput, value, reset, checkFocus);
 }
 
 int InputSubsystem::CheatActivated() const
@@ -1031,6 +1057,10 @@ void InputSubsystem::LoadKeys()
         contextControls.LoadDefaults();
         contextControls.Save(contextControlsPath);
     }
+    else if (contextControls.migratedOnLoad)
+    {
+        contextControls.Save(contextControlsPath);
+    }
     profiles_ = contextControls.profiles;
 
     // GInput.userKeys is no longer a persistence source. Keep it empty so
@@ -1065,8 +1095,18 @@ void InputSubsystem::LoadKeys()
     GInput.mouse.buttonsReversed = mouse.buttonsReversed;
     GInput.mouse.sensitivityX = mouse.sensitivityX;
     GInput.mouse.sensitivityY = mouse.sensitivityY;
+    GInput.mouse.tuning.baseScale = mouse.baseScale;
+    GInput.mouse.tuning.dpiNormalize = mouse.dpiNormalize;
+    GInput.mouse.tuning.mouseDpi = mouse.mouseDpi;
+    GInput.mouse.tuning.referenceDpi = mouse.referenceDpi;
+    GInput.mouse.tuning.smoothing = mouse.smoothing;
+    GInput.mouse.tuning.acceleration = mouse.acceleration;
+    GInput.mouse.tuning.accelExponent = mouse.accelExponent;
+    GInput.mouse.tuning.menuCursorScale = mouse.menuCursorScale;
+    GInput.mouse.tuning.extendedRange = mouse.extendedRange;
 
     GInput.gamepad.enabled = gamepad.enabled;
+    GInput.gamepad.reverseYStick = gamepad.reverseYStick;
     GInput.gamepad.deadzoneStick = gamepad.deadzoneStick;
     GInput.gamepad.deadzoneTrigger = gamepad.deadzoneTrigger;
     GInput.gamepad.lookSensitivity = gamepad.lookSensitivity;
@@ -1079,6 +1119,7 @@ void InputSubsystem::SaveKeys()
 
     GamepadConfig gamepad;
     gamepad.enabled = GInput.gamepad.enabled;
+    gamepad.reverseYStick = GInput.gamepad.reverseYStick;
     gamepad.deadzoneStick = GInput.gamepad.deadzoneStick;
     gamepad.deadzoneTrigger = GInput.gamepad.deadzoneTrigger;
     gamepad.lookSensitivity = GInput.gamepad.lookSensitivity;
@@ -1089,6 +1130,15 @@ void InputSubsystem::SaveKeys()
     mouse.buttonsReversed = GInput.mouse.buttonsReversed;
     mouse.sensitivityX = GInput.mouse.sensitivityX;
     mouse.sensitivityY = GInput.mouse.sensitivityY;
+    mouse.baseScale = GInput.mouse.tuning.baseScale;
+    mouse.dpiNormalize = GInput.mouse.tuning.dpiNormalize;
+    mouse.mouseDpi = GInput.mouse.tuning.mouseDpi;
+    mouse.referenceDpi = GInput.mouse.tuning.referenceDpi;
+    mouse.smoothing = GInput.mouse.tuning.smoothing;
+    mouse.acceleration = GInput.mouse.tuning.acceleration;
+    mouse.accelExponent = GInput.mouse.tuning.accelExponent;
+    mouse.menuCursorScale = GInput.mouse.tuning.menuCursorScale;
+    mouse.extendedRange = GInput.mouse.tuning.extendedRange;
     mouse.Save(MouseCfgPath());
 }
 
@@ -1139,17 +1189,34 @@ void InputSubsystem::ResetCategoryDefaults(ControlsCategory cat)
         for (int j = 0; j < defaultKeys.Size(); j++)
         {
             if (!GamepadConfig::IsGamepadCode(defaultKeys[j]))
-                defaultBindings.push_back(InputBinding(InputCode::FromLegacy(defaultKeys[j])));
+            {
+                int mod = DefaultModifierForDefaultKey(static_cast<UserAction>(idx), defaultKeys[j]);
+                InputCode modCode = mod >= 0 ? InputCode::FromLegacy(mod) : InputCode{};
+                defaultBindings.push_back(InputBinding(InputCode::FromLegacy(defaultKeys[j]), modCode));
+            }
         }
 
         for (int c = 0; c < contexts.count; ++c)
         {
             InputProfile& profile = GetProfile(contexts.data[c]);
+            std::vector<InputBinding> preservedGamepad;
+            for (const InputBinding& b : profile.GetBindingEntries(static_cast<UserAction>(idx)))
+            {
+                if (GamepadConfig::IsGamepadCode(b.code.toLegacy()))
+                    preservedGamepad.push_back(b);
+            }
             profile.ClearBindings(static_cast<UserAction>(idx));
             for (const InputBinding& binding : defaultBindings)
                 profile.Bind(static_cast<UserAction>(idx), binding);
+            for (const InputBinding& binding : preservedGamepad)
+                profile.Bind(static_cast<UserAction>(idx), binding);
         }
     }
+}
+
+void InputSubsystem::ResetAllDefaults()
+{
+    LoadDefaultProfiles();
 }
 
 UserActionDesc* InputSubsystem::GetUserActionDesc()
@@ -1170,37 +1237,34 @@ UserActionDesc* InputSubsystem::GetUserActionDesc()
         UserActionDesc("Fire", IDS_USRACT_FIRE, SDL_SCANCODE_LCTRL, INPUT_DEVICE_STICK + 7, -1),
         UserActionDesc("ReloadMagazine", IDS_USRACT_RELOAD_MAGAZINE, SDL_SCANCODE_R, SDL_SCANCODE_HOME,
                        INPUT_DEVICE_STICK + 2, -1),
-        UserActionDesc("LockTargets", IDS_USRACT_LOCK_TARGETS, SDL_SCANCODE_TAB, INPUT_DEVICE_STICK + 1, -1),
+        UserActionDesc("LockTargets", IDS_USRACT_LOCK_TARGETS, SDL_SCANCODE_TAB, -1),
         UserActionDesc("LockTarget", IDS_USRACT_LOCK_OR_ZOOM, INPUT_DEVICE_MOUSE + 1, -1),
         UserActionDesc("RevealTarget", IDS_USRACT_REVEAL_TARGET, INPUT_DEVICE_MOUSE + 1, -1),
-        UserActionDesc("PrevAction", IDS_USRACT_PREV_ACTION, SDL_SCANCODE_LEFTBRACKET, INPUT_DEVICE_STICK + 4,
-                       INPUT_DEVICE_STICK_POV + 0, -1),
-        UserActionDesc("NextAction", IDS_USRACT_NEXT_ACTION, SDL_SCANCODE_RIGHTBRACKET, INPUT_DEVICE_STICK + 5,
-                       INPUT_DEVICE_STICK_POV + 4, -1),
-        UserActionDesc("Action", IDS_USRACT_ACTION, SDL_SCANCODE_RETURN, INPUT_DEVICE_MOUSE + 2, INPUT_DEVICE_STICK + 0,
-                       -1),
+        UserActionDesc("PrevAction", IDS_USRACT_PREV_ACTION, SDL_SCANCODE_LEFTBRACKET, -1),
+        UserActionDesc("NextAction", IDS_USRACT_NEXT_ACTION, SDL_SCANCODE_RIGHTBRACKET, -1),
+        UserActionDesc("Action", IDS_USRACT_ACTION, SDL_SCANCODE_RETURN, INPUT_DEVICE_MOUSE + 2, -1),
         UserActionDesc("Headlights", IDS_USRACT_HEADLIGHTS, SDL_SCANCODE_L, -1),
         UserActionDesc("NightVision", IDS_USRACT_NIGHT_VISION, SDL_SCANCODE_N, -1),
         UserActionDesc("Binocular", IDS_USRACT_BINOCULAR, SDL_SCANCODE_B, -1),
         UserActionDesc("Handgun", IDS_USRACT_HANDGUN, SDL_SCANCODE_Y, -1),
         UserActionDesc("Compass", IDS_USRACT_COMPASS, SDL_SCANCODE_G, INPUT_DEVICE_STICK_POV + 6, -1),
         UserActionDesc("Watch", IDS_USRACT_WATCH, SDL_SCANCODE_T, INPUT_DEVICE_STICK_POV + 2, -1),
-        UserActionDesc("Map", IDS_USRACT_MAP, SDL_SCANCODE_M, INPUT_DEVICE_STICK + 8, -1),
-        UserActionDesc("Help", IDS_USRACT_HELP, SDL_SCANCODE_H, INPUT_DEVICE_STICK + 9, -1),
+        UserActionDesc("Map", IDS_USRACT_MAP, SDL_SCANCODE_M, -1),
+        UserActionDesc("Help", IDS_USRACT_HELP, SDL_SCANCODE_H, -1),
         UserActionDesc("TimeInc", IDS_USRACT_TIME_INC, SDL_SCANCODE_EQUALS, -1),
         UserActionDesc("TimeDec", IDS_USRACT_TIME_DEC, SDL_SCANCODE_MINUS, -1),
         UserActionDesc("Optics", IDS_USRACT_OPTICS, SDL_SCANCODE_V, SDL_SCANCODE_KP_0, -1),
-        UserActionDesc("PersonView", IDS_USRACT_PERSON_VIEW, SDL_SCANCODE_KP_ENTER, -1),
+        UserActionDesc("PersonView", IDS_USRACT_PERSON_VIEW, SDL_SCANCODE_KP_ENTER, INPUT_DEVICE_STICK + 11, -1),
         UserActionDesc("TacticalView", IDS_USRACT_TACTICAL_VIEW, SDL_SCANCODE_KP_PERIOD, -1),
         UserActionDesc("ZoomIn", IDS_USRACT_ZOOM_IN, SDL_SCANCODE_KP_PLUS, -1),
         UserActionDesc("ZoomOut", IDS_USRACT_ZOOM_OUT, SDL_SCANCODE_KP_MINUS, -1),
-        UserActionDesc("LookAround", IDS_USRACT_LOOK_ARROUND, SDL_SCANCODE_LALT, INPUT_DEVICE_STICK + 6, -1),
+        UserActionDesc("LookAround", IDS_USRACT_LOOK_ARROUND, SDL_SCANCODE_LALT, -1),
         UserActionDesc("LookAroundToggle", IDS_USRACT_LOOK_ARROUND_TOGGLE, SDL_SCANCODE_KP_MULTIPLY, -1),
         UserActionDesc("LookLeftDown", IDS_USRACT_LOOK_LEFT_DOWN, SDL_SCANCODE_KP_1, -1),
         UserActionDesc("LookDown", IDS_USRACT_LOOK_DOWN, SDL_SCANCODE_KP_2, -1),
         UserActionDesc("LookRightDown", IDS_USRACT_LOOK_RIGHT_DOWN, SDL_SCANCODE_KP_3, -1),
         UserActionDesc("LookLeft", IDS_USRACT_LOOK_LEFT, SDL_SCANCODE_KP_4, -1),
-        UserActionDesc("LookCenter", IDS_USRACT_LOOK_CENTER, SDL_SCANCODE_KP_5, INPUT_DEVICE_STICK + 11, -1),
+        UserActionDesc("LookCenter", IDS_USRACT_LOOK_CENTER, SDL_SCANCODE_KP_5, -1),
         UserActionDesc("LookRight", IDS_USRACT_LOOK_RIGHT, SDL_SCANCODE_KP_6, -1),
         UserActionDesc("LookLeftUp", IDS_USRACT_LOOK_LEFT_UP, SDL_SCANCODE_KP_7, -1),
         UserActionDesc("LookUp", IDS_USRACT_LOOK_UP, SDL_SCANCODE_KP_8, -1),
@@ -1208,11 +1272,12 @@ UserActionDesc* InputSubsystem::GetUserActionDesc()
         UserActionDesc("PrevChannel", IDS_USRACT_PREV_CHANNEL, SDL_SCANCODE_COMMA, -1),
         UserActionDesc("NextChannel", IDS_USRACT_NEXT_CHANNEL, SDL_SCANCODE_PERIOD, -1),
         UserActionDesc("Chat", IDS_USRACT_CHAT, SDL_SCANCODE_SLASH, -1),
-        UserActionDesc("VoiceOverNet", IDS_USRACT_VOICE_OVER_NET, SDL_SCANCODE_CAPSLOCK, -1),
+        UserActionDesc("VoiceOverNet", IDS_USRACT_VOICE_OVER_NET, -1),
+        UserActionDesc("VoiceOverNetPushToTalk", IDS_USRACT_VOICE_OVER_NET_PUSH_TO_TALK, SDL_SCANCODE_CAPSLOCK, -1),
         UserActionDesc("NetworkStats", IDS_USRACT_NETWORK_STATS, SDL_SCANCODE_I, -1),
         UserActionDesc("NetworkPlayers", IDS_USRACT_NETWORK_PLAYERS, SDL_SCANCODE_P, -1),
         UserActionDesc("SelectAll", IDS_USRACT_SELECT_ALL, SDL_SCANCODE_GRAVE, -1),
-        UserActionDesc("Turbo", IDS_USRACT_TURBO, SDL_SCANCODE_LSHIFT, SDL_SCANCODE_RSHIFT, -1),
+        UserActionDesc("Turbo", IDS_USRACT_TURBO, SDL_SCANCODE_LSHIFT, SDL_SCANCODE_RSHIFT, INPUT_DEVICE_STICK + 10, -1),
         UserActionDesc("Walk", IDS_USRACT_WALK, SDL_SCANCODE_F, -1),
         UserActionDesc(true, "AxisTurn", IDS_USRACT_TURN, INPUT_DEVICE_STICK_AXIS + 0, -1),
         UserActionDesc(true, "AxisDive", IDS_USRACT_ACCELERATE, INPUT_DEVICE_STICK_AXIS + 1, -1),
@@ -1223,11 +1288,19 @@ UserActionDesc* InputSubsystem::GetUserActionDesc()
         UserActionDesc("AimDown", IDS_USRACT_AIM_DOWN, -1),
         UserActionDesc("AimLeft", IDS_USRACT_AIM_LEFT, -1),
         UserActionDesc("AimRight", IDS_USRACT_AIM_RIGHT, -1),
+        UserActionDesc("MapZoomIn", IDS_USRACT_MAP_ZOOM_IN, SDL_SCANCODE_KP_PLUS, -1),
+        UserActionDesc("MapZoomOut", IDS_USRACT_MAP_ZOOM_OUT, SDL_SCANCODE_KP_MINUS, -1),
+        UserActionDesc("CheatEntry", IDS_USRACT_CHEAT_ENTRY, SDL_SCANCODE_KP_MINUS, -1),
 #if _ENABLE_CHEATS
         UserActionDesc("Cheat1", IDS_USRACT_CHEAT_1, SDL_SCANCODE_RGUI, -1),
         UserActionDesc("Cheat2", IDS_USRACT_CHEAT_2, SDL_SCANCODE_RALT, -1),
 #endif
     };
+    // The table is indexed by UserAction, and per-action arrays (bindings, KeyList
+    // userKeys[UAN]) are sized by UAN. If a new action is added to the enum without
+    // a matching row here, indexing runs off the end. Keep them one-to-one.
+    static_assert(std::size(userActionDesc) == UAN,
+                  "UserActionDesc table must have exactly one entry per UserAction (UAN)");
     return userActionDesc;
 }
 
@@ -1250,6 +1323,18 @@ void InputSubsystem::SetJoystickEnabled(bool v)
 void InputSubsystem::ToggleJoystickEnabled()
 {
     GInput.gamepad.enabled = !GInput.gamepad.enabled;
+}
+bool InputSubsystem::IsReverseJoystick() const
+{
+    return GInput.gamepad.reverseYStick;
+}
+void InputSubsystem::SetReverseJoystick(bool v)
+{
+    GInput.gamepad.reverseYStick = v;
+}
+void InputSubsystem::ToggleReverseJoystick()
+{
+    GInput.gamepad.reverseYStick = !GInput.gamepad.reverseYStick;
 }
 bool InputSubsystem::IsMouseButtonsReversed() const
 {
@@ -1278,6 +1363,14 @@ void InputSubsystem::SetMouseSensitivityX(float v)
 void InputSubsystem::SetMouseSensitivityY(float v)
 {
     GInput.mouse.sensitivityY = v;
+}
+MouseTuning& InputSubsystem::GetMouseTuning()
+{
+    return GInput.mouse.tuning;
+}
+const MouseTuning& InputSubsystem::GetMouseTuning() const
+{
+    return GInput.mouse.tuning;
 }
 
 const AutoArray<int>& InputSubsystem::GetUserKeys(UserAction action) const

@@ -39,6 +39,7 @@
 #include <Poseidon/Foundation/Types/EnumDecl.hpp>
 #include <Poseidon/Foundation/Types/LLinks.hpp>
 #include <Poseidon/Foundation/Types/Pointers.hpp>
+#include <cstring>
 #ifdef _WIN32
 #include <io.h>
 #endif
@@ -83,6 +84,121 @@ int TranslateLegacyMenuKey(int key)
         return SDL_SCANCODE_BACKSPACE;
     return key;
 }
+
+int ResolveLegacyMenuCommand(const ParamEntry& entry)
+{
+    const RStringB raw = entry.GetValueRaw();
+    const char* rawText = raw;
+
+#define MATCH_COMMAND(name)                     \
+    if (rawText && strcmp(rawText, #name) == 0) \
+    return name
+    MATCH_COMMAND(CMD_SEPARATOR);
+    MATCH_COMMAND(CMD_NOTHING);
+    MATCH_COMMAND(CMD_HIDE_MENU);
+    MATCH_COMMAND(CMD_BACK);
+    MATCH_COMMAND(CMD_WATCH);
+    MATCH_COMMAND(CMD_GETIN);
+    MATCH_COMMAND(CMD_GETOUT);
+    MATCH_COMMAND(CMD_ACTION);
+    MATCH_COMMAND(CMD_ADVANCE);
+    MATCH_COMMAND(CMD_STAY_BACK);
+    MATCH_COMMAND(CMD_FLANK_LEFT);
+    MATCH_COMMAND(CMD_FLANK_RIGHT);
+    MATCH_COMMAND(CMD_NEXT_WAYPOINT);
+    MATCH_COMMAND(CMD_HIDE);
+    MATCH_COMMAND(CMD_JOIN);
+    MATCH_COMMAND(CMD_STOP);
+    MATCH_COMMAND(CMD_EXPECT);
+    MATCH_COMMAND(CMD_MOVE_SUBMENU);
+    MATCH_COMMAND(CMD_FORM_COLUMN);
+    MATCH_COMMAND(CMD_FORM_STAGCOL);
+    MATCH_COMMAND(CMD_FORM_WEDGE);
+    MATCH_COMMAND(CMD_FORM_ECHLEFT);
+    MATCH_COMMAND(CMD_FORM_ECHRIGHT);
+    MATCH_COMMAND(CMD_FORM_VEE);
+    MATCH_COMMAND(CMD_FORM_LINE);
+    MATCH_COMMAND(CMD_ENGAGE);
+    MATCH_COMMAND(CMD_LOOSE_FORM);
+    MATCH_COMMAND(CMD_KEEP_FORM);
+    MATCH_COMMAND(CMD_HOLD_FIRE);
+    MATCH_COMMAND(CMD_OPEN_FIRE);
+    MATCH_COMMAND(CMD_FIRE);
+    MATCH_COMMAND(CMD_WATCH_AROUND);
+    MATCH_COMMAND(CMD_WATCH_AUTO);
+    MATCH_COMMAND(CMD_WATCH_SUBMENU);
+    MATCH_COMMAND(CMD_WATCH_FIRST);
+    MATCH_COMMAND(CMD_WATCH_N);
+    MATCH_COMMAND(CMD_WATCH_NE);
+    MATCH_COMMAND(CMD_WATCH_E);
+    MATCH_COMMAND(CMD_WATCH_SE);
+    MATCH_COMMAND(CMD_WATCH_S);
+    MATCH_COMMAND(CMD_WATCH_SW);
+    MATCH_COMMAND(CMD_WATCH_W);
+    MATCH_COMMAND(CMD_WATCH_NW);
+    MATCH_COMMAND(CMD_STEALTH);
+    MATCH_COMMAND(CMD_COMBAT);
+    MATCH_COMMAND(CMD_AWARE);
+    MATCH_COMMAND(CMD_SAFE);
+    MATCH_COMMAND(CMD_POS_UP);
+    MATCH_COMMAND(CMD_POS_DOWN);
+    MATCH_COMMAND(CMD_POS_AUTO);
+    MATCH_COMMAND(CMD_TEAM_MAIN);
+    MATCH_COMMAND(CMD_TEAM_RED);
+    MATCH_COMMAND(CMD_TEAM_GREEN);
+    MATCH_COMMAND(CMD_TEAM_BLUE);
+    MATCH_COMMAND(CMD_TEAM_YELLOW);
+    MATCH_COMMAND(CMD_ASSIGN_MAIN);
+    MATCH_COMMAND(CMD_ASSIGN_RED);
+    MATCH_COMMAND(CMD_ASSIGN_GREEN);
+    MATCH_COMMAND(CMD_ASSIGN_BLUE);
+    MATCH_COMMAND(CMD_ASSIGN_YELLOW);
+    MATCH_COMMAND(CMD_RADIO_ALPHA);
+    MATCH_COMMAND(CMD_RADIO_BRAVO);
+    MATCH_COMMAND(CMD_RADIO_CHARLIE);
+    MATCH_COMMAND(CMD_RADIO_DELTA);
+    MATCH_COMMAND(CMD_RADIO_ECHO);
+    MATCH_COMMAND(CMD_RADIO_FOXTROT);
+    MATCH_COMMAND(CMD_RADIO_GOLF);
+    MATCH_COMMAND(CMD_RADIO_HOTEL);
+    MATCH_COMMAND(CMD_RADIO_INDIA);
+    MATCH_COMMAND(CMD_RADIO_JULIET);
+    MATCH_COMMAND(CMD_REPLY_DONE);
+    MATCH_COMMAND(CMD_REPLY_FAIL);
+    MATCH_COMMAND(CMD_REPLY_COPY);
+    MATCH_COMMAND(CMD_REPLY_REPEAT);
+    MATCH_COMMAND(CMD_REPLY_WHERE_ARE_YOU);
+    MATCH_COMMAND(CMD_REPORT);
+    MATCH_COMMAND(CMD_REPLY_ENGAGING);
+    MATCH_COMMAND(CMD_REPLY_UNDER_FIRE);
+    MATCH_COMMAND(CMD_REPLY_HIT);
+    MATCH_COMMAND(CMD_REPLY_ONE_LESS);
+    MATCH_COMMAND(CMD_REPLY_FIREREADY);
+    MATCH_COMMAND(CMD_REPLY_FIRENOTREADY);
+    MATCH_COMMAND(CMD_REPLY_KILLED);
+    MATCH_COMMAND(CMD_REPLY_AMMO_LOW);
+    MATCH_COMMAND(CMD_REPLY_FUEL_LOW);
+    MATCH_COMMAND(CMD_REPLY_INJURED);
+    MATCH_COMMAND(CMD_SUPPORT_MEDIC);
+    MATCH_COMMAND(CMD_SUPPORT_REPAIR);
+    MATCH_COMMAND(CMD_SUPPORT_REARM);
+    MATCH_COMMAND(CMD_SUPPORT_REFUEL);
+    MATCH_COMMAND(CMD_SUPPORT_DONE);
+    MATCH_COMMAND(CMD_RADIO_CUSTOM);
+    MATCH_COMMAND(CMD_RADIO_CUSTOM_1);
+    MATCH_COMMAND(CMD_RADIO_CUSTOM_2);
+    MATCH_COMMAND(CMD_RADIO_CUSTOM_3);
+    MATCH_COMMAND(CMD_RADIO_CUSTOM_4);
+    MATCH_COMMAND(CMD_RADIO_CUSTOM_5);
+    MATCH_COMMAND(CMD_RADIO_CUSTOM_6);
+    MATCH_COMMAND(CMD_RADIO_CUSTOM_7);
+    MATCH_COMMAND(CMD_RADIO_CUSTOM_8);
+    MATCH_COMMAND(CMD_RADIO_CUSTOM_9);
+    MATCH_COMMAND(CMD_RADIO_CUSTOM_0);
+#undef MATCH_COMMAND
+
+    return entry.GetInt();
+}
 } // namespace
 
 AIUnit* GetSelectedUnit(int i);
@@ -114,6 +230,24 @@ RString InGameUI::GetActionMenuTexts() const
     return result;
 }
 
+bool InGameUI::ExecuteActionMenuItem(int index)
+{
+    AIUnit* unit = GWorld->FocusOn();
+    if (!unit || !unit->GetVehicle() || index < 0 || index >= _actions.Size())
+        return false;
+    const UIAction& action = _actions.Get(index);
+    if (action.hideOnUse)
+        _actions.Hide();
+    unit->GetVehicle()->StartActionProcessing(action, unit);
+    return true;
+}
+
+void InGameUI::ShowActionMenu()
+{
+    if (_actions.Size() > 0)
+        _actions.Refresh(false);
+}
+
 RString InGameUI::GetCommandMenuTexts() const
 {
     if (_menuType == MTNone || !_menuCurrent)
@@ -137,6 +271,114 @@ RString InGameUI::GetCommandMenuTexts() const
         result = result + item->_text;
     }
     return result;
+}
+
+void InGameUI::SelectAllSquadUnits(bool clearOnly)
+{
+    if (clearOnly)
+    {
+        ClearSelectedUnits();
+        _menuType = MTNone;
+        _menuCurrent = _menuMain;
+        return;
+    }
+
+    AIUnit* unit = GWorld ? GWorld->FocusOn() : nullptr;
+    AIGroup* group = unit ? unit->GetGroup() : nullptr;
+    if (!unit || !group || !unit->IsGroupLeader() || group->NUnits() <= 1)
+        return;
+
+    bool allSelected = true;
+    for (int i = 0; i < MAX_UNITS_PER_GROUP; ++i)
+    {
+        AIUnit* u = group->UnitWithID(i + 1);
+        if (u && u != unit && !GetSelectedUnit(i))
+        {
+            allSelected = false;
+            break;
+        }
+    }
+
+    if (allSelected)
+    {
+        ClearSelectedUnits();
+        _menuType = MTNone;
+        _menuCurrent = _menuMain;
+        return;
+    }
+
+    for (int i = 0; i < MAX_UNITS_PER_GROUP; ++i)
+    {
+        AIUnit* u = group->UnitWithID(i + 1);
+        if (u && u != unit)
+            SetSelectedUnit(i, u);
+    }
+    _menuType = MTMain;
+    _menuCurrent = _menuMain;
+    ShowMenu();
+}
+
+bool InGameUI::OpenSquadCategoryByKey(int keyScancode)
+{
+    (void)keyScancode;
+    AIUnit* unit = GWorld ? GWorld->FocusOn() : nullptr;
+    AIGroup* group = unit ? unit->GetGroup() : nullptr;
+    if (!unit || !group)
+        return false;
+
+    const bool isLeader = unit->IsGroupLeader() && group->NUnits() > 1;
+    EntityAI* vehicle = unit->GetVehicle();
+    Transport* transport = dyn_cast<Transport>(vehicle);
+    const bool isVehCmd = transport && transport->CommanderUnit() == unit;
+    if (!isLeader && !isVehCmd)
+        return false;
+
+    if (isLeader && IsEmptySelectedUnits())
+    {
+        for (int i = 0; i < MAX_UNITS_PER_GROUP; ++i)
+        {
+            AIUnit* u = group->UnitWithID(i + 1);
+            if (u && u != unit)
+                SetSelectedUnit(i, u);
+        }
+    }
+    _menuType = MTMain;
+    _menuCurrent = _menuMain;
+    ShowMenu();
+    return true;
+}
+
+int InGameUI::GetSquadSubmenuItems(char outLabels[][48], int* outKeys, int maxItems) const
+{
+    if (_menuType == MTNone || !_menuCurrent || _menuCurrent == _menuMain || maxItems <= 0)
+        return 0;
+
+    int count = 0;
+    for (int i = 0; i < _menuCurrent->_items.Size() && count < maxItems; ++i)
+    {
+        const MenuItem* item = _menuCurrent->_items[i];
+        if (!item || !item->_visible || !item->_enable)
+            continue;
+        if (item->_cmd == CMD_SEPARATOR || item->_cmd == CMD_BACK || item->_cmd == CMD_HIDE_MENU)
+            continue;
+
+        const char* src = item->_text.Data();
+        if (!src || !*src)
+            continue;
+        std::strncpy(outLabels[count], src, 47);
+        outLabels[count][47] = '\0';
+        if (outKeys)
+            outKeys[count] = item->_key;
+        ++count;
+    }
+    return count;
+}
+
+uintptr_t InGameUI::GetCurrentCommandMenuId() const
+{
+    if (_menuType == MTNone || !_menuCurrent || _menuCurrent == _menuMain)
+        return 0;
+    return reinterpret_cast<uintptr_t>(_menuCurrent);
 }
 
 void InGameUI::ProcessActions(AIUnit* unit)
@@ -480,7 +722,7 @@ void Menu::Load(const ParamEntry* cls)
         RString itemTitle = (*clsItem) >> "title";
         int itemKey = TranslateLegacyMenuKey(((*clsItem) >> "key").GetInt());
         RString itemChar = (*clsItem) >> "character";
-        int itemCmd = ((*clsItem) >> "command").GetInt();
+        int itemCmd = ResolveLegacyMenuCommand((*clsItem) >> "command");
         if (clsItem->FindEntry("menu"))
         {
             Menu* submenu = new Menu();

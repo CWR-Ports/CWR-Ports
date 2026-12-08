@@ -4,16 +4,15 @@
 #include <Poseidon/Input/InputSubsystem.hpp>
 #include <Poseidon/Input/UserActionDesc.hpp>
 #include <Poseidon/IO/ParamFile/ParamFile.hpp>
+#include <Poseidon/UI/Settings/SettingsFile.hpp>
 
-#include <filesystem>
-#include <system_error>
 #include <Poseidon/Foundation/Strings/RString.hpp>
 
 namespace Poseidon
 {
 namespace
 {
-constexpr int kContextControlsVersion = 2;
+constexpr int kContextControlsVersion = 12;
 constexpr int kGamepadButtonA = 0;
 constexpr int kGamepadButtonB = 1;
 constexpr int kGamepadButtonX = 2;
@@ -24,6 +23,7 @@ constexpr int kGamepadButtonLT = 6;
 constexpr int kGamepadButtonRT = 7;
 constexpr int kGamepadButtonBack = 8;
 constexpr int kGamepadButtonStart = 9;
+constexpr int kGamepadButtonLeftStick = 10;
 constexpr int kGamepadButtonRightStick = 11;
 
 constexpr int kGamepadPovUp = 0;
@@ -120,24 +120,16 @@ void BindPov(InputProfile& profile, UserAction action, int pov, InputCode modifi
 
 void ApplyCommonGamepadDefaults(InputProfile& profile)
 {
-    BindPov(profile, UAPrevAction, kGamepadPovUp);
-    BindPov(profile, UANextAction, kGamepadPovDown);
-    BindButton(profile, UAAction, kGamepadButtonA);
-
-    BindButton(profile, UAMap, kGamepadButtonBack);
-    BindPov(profile, UACompass, kGamepadPovLeft);
-    BindPov(profile, UAWatch, kGamepadPovRight);
+    // UAAction is routed via hold-A + D-Pad Up/Down (scroll) -> release-A (execute) in ProcessJoystick_SDL.
     BindButton(profile, UAHelp, kGamepadButtonStart);
-    BindButton(profile, UAPersonView, kGamepadButtonB);
 }
 
 void ApplyCombatGamepadDefaults(InputProfile& profile)
 {
     BindButton(profile, UAFire, kGamepadButtonRT);
-    BindButton(profile, UAReloadMagazine, kGamepadButtonY);
-    BindButton(profile, UAToggleWeapons, kGamepadButtonX);
-    BindButton(profile, UAOptics, kGamepadButtonLT);
-    BindButton(profile, UALookCenter, kGamepadButtonRightStick);
+    BindButton(profile, UAReloadMagazine, kGamepadButtonX);
+    BindButton(profile, UAToggleWeapons, kGamepadButtonY);
+    BindButton(profile, UATurbo, kGamepadButtonLeftStick);
 }
 
 void ApplyInfantryGamepadDefaults(InputProfile& profile)
@@ -146,8 +138,8 @@ void ApplyInfantryGamepadDefaults(InputProfile& profile)
 
     BindAxis(profile, UAMoveForward, kGamepadAxisLeftY, -1.0f);
     BindAxis(profile, UAMoveBack, kGamepadAxisLeftY, 1.0f);
-    BindAxis(profile, UAMoveLeft, kGamepadAxisLeftX, -1.0f);
-    BindAxis(profile, UAMoveRight, kGamepadAxisLeftX, 1.0f);
+    BindAxis(profile, UATurnLeft, kGamepadAxisLeftX, -1.0f);
+    BindAxis(profile, UATurnRight, kGamepadAxisLeftX, 1.0f);
 
     BindAxis(profile, UAAimUp, kGamepadAxisRightY, -1.0f);
     BindAxis(profile, UAAimDown, kGamepadAxisRightY, 1.0f);
@@ -159,10 +151,6 @@ void ApplyFreelookDefaults(InputProfile& profile)
 {
     InputCode lb = InputCode::GamepadBtn(kGamepadButtonLB);
     profile.Bind(UALookAround, lb);
-    BindAxis(profile, UALookUp, kGamepadAxisRightY, lb, -1.0f);
-    BindAxis(profile, UALookDown, kGamepadAxisRightY, lb, 1.0f);
-    BindAxis(profile, UALookLeft, kGamepadAxisRightX, lb, -1.0f);
-    BindAxis(profile, UALookRight, kGamepadAxisRightX, lb, 1.0f);
 }
 
 void ApplyDirectFreelookDefaults(InputProfile& profile)
@@ -178,10 +166,59 @@ void ApplyDriverGamepadDefaults(InputProfile& profile)
 {
     BindAxis(profile, UAMoveForward, kGamepadAxisRightTrigger, 1.0f);
     BindAxis(profile, UAMoveBack, kGamepadAxisLeftTrigger, 1.0f);
+    BindAxis(profile, UAMoveForward, kGamepadAxisLeftY, -1.0f);
+    BindAxis(profile, UAMoveBack, kGamepadAxisLeftY, 1.0f);
     BindAxis(profile, UATurnLeft, kGamepadAxisLeftX, -1.0f);
     BindAxis(profile, UATurnRight, kGamepadAxisLeftX, 1.0f);
-    BindButton(profile, UATurbo, kGamepadButtonRB);
+    BindButton(profile, UATurbo, kGamepadButtonLeftStick);
     BindButton(profile, UAFire, kGamepadButtonLB);
+    BindButton(profile, UAReloadMagazine, kGamepadButtonX);
+    BindButton(profile, UAToggleWeapons, kGamepadButtonY);
+}
+
+void ApplyGunnerGamepadDefaults(InputProfile& profile)
+{
+    ApplyCombatGamepadDefaults(profile);
+    ApplyFreelookDefaults(profile);
+    // Left stick drives vehicle/tank commander movement orders (W/A/S/D) and LS triggers Fast/Turbo.
+    BindAxis(profile, UAMoveForward, kGamepadAxisLeftY, -1.0f);
+    BindAxis(profile, UAMoveBack, kGamepadAxisLeftY, 1.0f);
+    BindAxis(profile, UATurnLeft, kGamepadAxisLeftX, -1.0f);
+    BindAxis(profile, UATurnRight, kGamepadAxisLeftX, 1.0f);
+    BindButton(profile, UAMoveFastForward, kGamepadButtonLeftStick);
+    BindButton(profile, UALockTarget, kGamepadButtonLT);
+    BindButton(profile, UARevealTarget, kGamepadButtonLT);
+    // UALockTargets (Tap B < 150ms) and RMB target-under-cursor (Hold B >= 150ms) are handled in ProcessJoystick_SDL.
+}
+
+void ApplyHeliPilotGamepadDefaults(InputProfile& profile)
+{
+    BindAxis(profile, UAMoveUp, kGamepadAxisRightTrigger, 1.0f);
+    BindAxis(profile, UAMoveDown, kGamepadAxisLeftTrigger, 1.0f);
+    BindAxis(profile, UAMoveForward, kGamepadAxisLeftY, -1.0f);
+    BindAxis(profile, UAMoveBack, kGamepadAxisLeftY, 1.0f);
+    BindAxis(profile, UATurnLeft, kGamepadAxisLeftX, -1.0f);
+    BindAxis(profile, UATurnRight, kGamepadAxisLeftX, 1.0f);
+    BindButton(profile, UATurbo, kGamepadButtonLeftStick);
+    BindButton(profile, UAFire, kGamepadButtonLB);
+    BindButton(profile, UAReloadMagazine, kGamepadButtonX);
+    BindButton(profile, UAToggleWeapons, kGamepadButtonY);
+    ApplyDirectFreelookDefaults(profile);
+}
+
+void ApplyPlanePilotGamepadDefaults(InputProfile& profile)
+{
+    BindAxis(profile, UAMoveForward, kGamepadAxisRightTrigger, 1.0f);
+    BindAxis(profile, UAMoveBack, kGamepadAxisLeftTrigger, 1.0f);
+    BindAxis(profile, UAMoveUp, kGamepadAxisLeftY, -1.0f);
+    BindAxis(profile, UAMoveDown, kGamepadAxisLeftY, 1.0f);
+    BindAxis(profile, UATurnLeft, kGamepadAxisLeftX, -1.0f);
+    BindAxis(profile, UATurnRight, kGamepadAxisLeftX, 1.0f);
+    BindButton(profile, UATurbo, kGamepadButtonLeftStick);
+    BindButton(profile, UAFire, kGamepadButtonLB);
+    BindButton(profile, UAReloadMagazine, kGamepadButtonX);
+    BindButton(profile, UAToggleWeapons, kGamepadButtonY);
+    ApplyDirectFreelookDefaults(profile);
 }
 
 void ApplyContextDefaults(InputContext ctx, InputProfile& profile)
@@ -195,8 +232,25 @@ void ApplyContextDefaults(InputContext ctx, InputProfile& profile)
             ApplyFreelookDefaults(profile);
             break;
         case InputContext::CarDriver:
+        case InputContext::TankDriver:
+        case InputContext::ShipDriver:
             ApplyDriverGamepadDefaults(profile);
             ApplyDirectFreelookDefaults(profile);
+            break;
+        case InputContext::TankGunner:
+        case InputContext::Gunner:
+            ApplyGunnerGamepadDefaults(profile);
+            break;
+        case InputContext::HeliPilot:
+            ApplyHeliPilotGamepadDefaults(profile);
+            break;
+        case InputContext::PlanePilot:
+            ApplyPlanePilotGamepadDefaults(profile);
+            break;
+        case InputContext::Map:
+        case InputContext::Menu:
+            BindButton(profile, UAMapZoomIn, kGamepadButtonRB);
+            BindButton(profile, UAMapZoomOut, kGamepadButtonLB);
             break;
         default:
             break;
@@ -215,31 +269,37 @@ void ContextControlsConfig::LoadDefaults()
 
 bool ContextControlsConfig::Load(const std::string& path)
 {
-    std::error_code ec;
-    if (!std::filesystem::exists(path, ec))
-        return false;
-
     ParamFile cfg;
-    cfg.Parse(RString(path.c_str()));
+    if (!ReadSettingsFile(path, cfg))
+        return false;
 
     int version = 0;
     if (auto* e = cfg.FindEntry("contextControlsVersion"))
         version = (int)*e;
-    (void)version;
 
-    for (InputProfile& profile : profiles)
-        profile.ClearAll();
+    // A file written before newer actions existed has no entries for them. Seed
+    // each profile with defaults first so those actions come up bound, then let
+    // the file override the actions it does list.
+    const bool seedDefaults = version < kContextControlsVersion;
+    migratedOnLoad = seedDefaults;
 
     UserActionDesc* descs = InputSubsystem::GetUserActionDesc();
     for (int c = 0; c < ContextCount; ++c)
     {
         InputContext ctx = static_cast<InputContext>(c);
         InputProfile& profile = profiles[c];
+        profile.ClearAll();
+        if (seedDefaults)
+        {
+            profile.LoadDefaults();
+            ApplyContextDefaults(ctx, profile);
+        }
         for (int a = 0; a < UAN; ++a)
         {
             const ParamEntry* entry = cfg.FindEntry(BindingName(ctx, descs[a]));
             if (!entry)
                 continue;
+            profile.ClearBindings(static_cast<UserAction>(a));
 
             const ParamEntry* modEntry = cfg.FindEntry(ModifierName(ctx, descs[a]));
             const ParamEntry* scaleEntry = cfg.FindEntry(ScaleName(ctx, descs[a]));
@@ -248,7 +308,12 @@ bool ContextControlsConfig::Load(const std::string& path)
             {
                 InputCode code = InputCode::FromLegacy((int)(*entry)[i]);
                 if (!code.valid())
+                {
+                    // Preserve an empty positional slot (a cleared primary that
+                    // keeps its alt): gameplay skips it, the controls page shows a dash.
+                    profile.Bind(static_cast<UserAction>(a), InputBinding{});
                     continue;
+                }
 
                 int modRaw = -1;
                 if (modEntry && i < modEntry->GetSize())
@@ -269,11 +334,6 @@ bool ContextControlsConfig::Load(const std::string& path)
 
 bool ContextControlsConfig::Save(const std::string& path) const
 {
-    std::error_code ec;
-    std::filesystem::path p(path);
-    if (p.has_parent_path())
-        std::filesystem::create_directories(p.parent_path(), ec);
-
     ParamFile cfg;
     cfg.Add("contextControlsVersion", kContextControlsVersion);
 
@@ -304,7 +364,6 @@ bool ContextControlsConfig::Save(const std::string& path) const
         }
     }
 
-    cfg.Save(RString(path.c_str()));
-    return std::filesystem::exists(path, ec);
+    return WriteSettingsFile(path, cfg);
 }
 } // namespace Poseidon

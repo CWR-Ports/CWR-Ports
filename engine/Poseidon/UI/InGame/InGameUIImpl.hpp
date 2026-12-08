@@ -323,7 +323,13 @@ class InGameUI: public AbstractUI
 	~InGameUI() override;
 
 	RString GetActionMenuTexts() const override;
+	bool ExecuteActionMenuItem(int index) override;
+	void ShowActionMenu() override;
 	RString GetCommandMenuTexts() const override;
+	void SelectAllSquadUnits(bool clearOnly = false) override;
+	bool OpenSquadCategoryByKey(int keyScancode) override;
+	int GetSquadSubmenuItems(char outLabels[][48], int* outKeys, int maxItems) const override;
+	uintptr_t GetCurrentCommandMenuId() const override;
 
 	void DrawHUD
 	(
@@ -389,6 +395,7 @@ class InGameUI: public AbstractUI
 	void Init() override;
 
 	const AutoArray<RString> &GetCustomRadio() const override {return _customRadio;}
+	bool PlayCustomRadio(int index) override;
 
 	// Wire RscMainMenu's movement command sub-menu. Static + public so the null path
 	// (a broken RscMainMenu, where FindMenu returns null) is unit-testable without a

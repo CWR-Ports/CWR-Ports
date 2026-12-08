@@ -10,13 +10,14 @@ android {
         applicationId "com.cwr.poseidon"
         minSdk 26
         targetSdk 34
-        versionCode 1
+        versionCode (System.getenv('GITHUB_RUN_NUMBER')?.toInteger() ?: 1)
         versionName "1.0"
         
         buildToolsVersion "34.0.0"
 
         externalNativeBuild {
             cmake {
+                targets "PoseidonGame"
                 arguments "-DANDROID_STL=c++_shared", "-DCMAKE_BUILD_TYPE=RelWithDebInfo", "-DCMAKE_POLICY_VERSION_MINIMUM=3.5", "-DCMAKE_TOOLCHAIN_FILE=${project.rootDir}/../vcpkg/scripts/buildsystems/vcpkg.cmake", "-DVCPKG_TARGET_TRIPLET=arm64-android", "-DVCPKG_CHAINLOAD_TOOLCHAIN_FILE=${System.getenv('ANDROID_NDK_ROOT')}/build/cmake/android.toolchain.cmake", "-DVCPKG_OVERLAY_PORTS=${project.rootDir}/../vcpkg-overlay-ports", "-DCMAKE_CXX_SCAN_FOR_MODULES=OFF"
                 cppFlags "-std=c++20"
             }
@@ -33,6 +34,18 @@ android {
         cmake {
             path "../../CMakeLists.txt"
             version "3.25.0+"
+        }
+    }
+
+    signingConfigs {
+        debug {
+            def ciKeystore = file("${System.getProperty('user.home')}/.android/debug.keystore")
+            if (ciKeystore.exists()) {
+                storeFile ciKeystore
+                storePassword 'android'
+                keyAlias 'androiddebugkey'
+                keyPassword 'android'
+            }
         }
     }
 

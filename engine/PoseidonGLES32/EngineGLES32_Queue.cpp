@@ -72,14 +72,8 @@ void EngineGLES32::FlushQueue(QueueGLES32& queue, int index)
     int n = triq._triangleQueue.Size();
     if (n > 0)
     {
-        // upload the deferred vertex range before any draw consumes it.
-        UploadPendingVertices();
-
         if (index == MaxTriQueues - 1)
             FlushAllQueues(queue, index);
-
-        ApplyPassState(triq._texture, triq._level, Poseidon::render::SplitLegacy(triq._special), triq._passId,
-                       PipelineVertexInput::Screen);
 
         if (!_vaoScreen || !_vbo || !_ibo)
         {
@@ -87,51 +81,22 @@ void EngineGLES32::FlushQueue(QueueGLES32& queue, int index)
             return;
         }
 
-        // SelectVertexShader only rebinds the vao when the shader changes, so a
-        // same-shader call can leave a different vao bound from another path.
-        // bind _vaoScreen explicitly because it matches the TLVertex layout.
-        GLES32Bind::Vao(_vaoScreen);
-        // this direct vao bind desynchronizes the vao from _vertexShaderSel, which
-        // ApplyPipeline assumes stays paired with the shader selection.
-        // invalidate the pipeline cache so the next 3d draw reselects its shader
-        // and rebinds the mesh vao.
-        InvalidatePipelineCache();
-
-        // upload indices.
-        int indexOffset = 0;
-        int ibSize = n * sizeof(WORD);
-        Poseidon::render::ibo::BindOnActiveVao(_ibo);
-
-        if (n + queue._indexBufferUsed <= IndexBufferLength && !queue._firstIndex)
+        if (static_cast<int>(_iboMirror.size()) + n > IndexBufferLength)
         {
-            indexOffset = queue._indexBufferUsed;
-            glBufferSubData(GL_ELEMENT_ARRAY_BUFFER, indexOffset * sizeof(WORD), ibSize, triq._triangleQueue.Data());
+            SubmitPending2DBatch();
         }
-        else
-        {
-            queue._firstIndex = false;
-            indexOffset = 0;
-            glBufferData(GL_ELEMENT_ARRAY_BUFFER, IndexBufferLength * sizeof(WORD), nullptr, GL_DYNAMIC_DRAW);
-            glBufferSubData(GL_ELEMENT_ARRAY_BUFFER, 0, ibSize, triq._triangleQueue.Data());
-        }
-        queue._indexBufferUsed = indexOffset + n;
 
-        // bind the vertex buffer.
-        glBindBuffer(GL_ARRAY_BUFFER, _vbo);
+        const int indexOffset = static_cast<int>(_iboMirror.size());
+        _iboMirror.insert(_iboMirror.end(), triq._triangleQueue.Data(), triq._triangleQueue.Data() + n);
 
-        // draw.
-        FlushVSConstants();
-        FlushPSConstants();
-
-        glDrawElements(GL_TRIANGLES, n, GL_UNSIGNED_SHORT, (void*)(intptr_t)(indexOffset * sizeof(WORD)));
-        ++Poseidon::gPerfDrawCalls;
-
-        // record the draw item.
-        DrawItem item = {};
-        item.isTLDraw = false;
-        item.specFlags = Poseidon::render::SplitLegacy(triq._special);
-        item.passId = triq._passId;
-        _drawItems.push_back(item);
+        Pending2DDraw draw = {};
+        draw.texture = triq._texture;
+        draw.level = triq._level;
+        draw.special = triq._special;
+        draw.passId = triq._passId;
+        draw.indexOffset = indexOffset;
+        draw.indexCount = n;
+        _pending2DDraws.push_back(draw);
 
         triq._triangleQueue.Clear();
     }
@@ -199,13 +164,15 @@ void EngineGLES32::FreeAllQueues(QueueGLES32& queue)
     }
 }
 
-void EngineGLES32::FlushAndFreeAllQueues(QueueGLES32& queue, bool nonEmptyOnly)
+void EngineGLES32::FlushAndFreeAllQueues(QueueGLES32& queue, bool nonEmptyOnly, bool submitToGL)
 {
     for (int i = 0; i < MaxTriQueues; i++)
     {
         if (queue._triUsed[i] && (!nonEmptyOnly || queue._tri[i]._triangleQueue.Size() > 0))
             FlushAndFreeQueue(queue, i);
     }
+    if (submitToGL)
+        SubmitPending2DBatch();
 }
 
 void EngineGLES32::FlushAllQueues(QueueGLES32& queue, int skip)
@@ -217,16 +184,77 @@ void EngineGLES32::FlushAllQueues(QueueGLES32& queue, int skip)
     }
 }
 
+void EngineGLES32::SubmitPending2DBatch()
+{
+    if (_pending2DDraws.empty() || _iboMirror.empty() || !_vaoScreen || !_vbo || !_ibo)
+    {
+        _pending2DDraws.clear();
+        _iboMirror.clear();
+        return;
+    }
+
+    // Rotate through the pre-allocated VAO+VBO+IBO ring so we never orphan buffers
+    // mid-session (eliminating Adreno "Packing allocations" stutters).
+    _streamRingIdx = (_streamRingIdx + 1) % kStreamRingSize;
+    _vbo = _vboRing[_streamRingIdx];
+    _ibo = _iboRing[_streamRingIdx];
+    _vaoScreen = _vaoScreenRing[_streamRingIdx];
+
+    const int vertCount = _queueNo._vertexBufferUsed;
+    if (vertCount > 0)
+    {
+        glBindBuffer(GL_ARRAY_BUFFER, _vbo);
+        glBufferSubData(GL_ARRAY_BUFFER, 0, static_cast<GLsizeiptr>(vertCount) * sizeof(TLVertex), _vboMirror.data());
+    }
+
+    GLES32Bind::Vao(_vaoScreen);
+    Poseidon::render::ibo::BindOnActiveVao(_ibo);
+    glBufferSubData(GL_ELEMENT_ARRAY_BUFFER, 0, static_cast<GLsizeiptr>(_iboMirror.size()) * sizeof(WORD),
+                    _iboMirror.data());
+
+    FlushVSConstants();
+    FlushPSConstants();
+
+    for (const Pending2DDraw& draw : _pending2DDraws)
+    {
+        ApplyPassState(draw.texture, draw.level, Poseidon::render::SplitLegacy(draw.special), draw.passId,
+                       PipelineVertexInput::Screen);
+
+        GLES32Bind::Vao(_vaoScreen);
+        Poseidon::render::ibo::BindOnActiveVao(_ibo);
+        glBindBuffer(GL_ARRAY_BUFFER, _vbo);
+
+        glDrawElements(GL_TRIANGLES, draw.indexCount, GL_UNSIGNED_SHORT,
+                       reinterpret_cast<const void*>(static_cast<intptr_t>(draw.indexOffset) * sizeof(WORD)));
+        ++Poseidon::gPerfDrawCalls;
+        ++_dbgFlushQueueCalls;
+
+        DrawItem item = {};
+        item.isTLDraw = false;
+        item.specFlags = Poseidon::render::SplitLegacy(draw.special);
+        item.passId = draw.passId;
+        _drawItems.push_back(item);
+    }
+
+    // Invalidate once after the batch so the next 3D draw re-syncs its shader and mesh VAO.
+    InvalidatePipelineCache();
+
+    _pending2DDraws.clear();
+    _iboMirror.clear();
+}
+
 void EngineGLES32::CloseAllQueues(QueueGLES32& queue)
 {
     FlushAndFreeAllQueues(queue);
     queue._usedCounter = 0;
     queue._firstVertex = true;
+    queue._firstIndex = true;
 }
 
 void EngineGLES32::DoSwitchRenderMode(RenderMode mode)
 {
-    FlushAndFreeAllQueues(_queueNo);
+    // Switching between RMTris and RM2DTris stays in 2D ScreenSpace, so keep batching on CPU.
+    FlushAndFreeAllQueues(_queueNo, /*nonEmptyOnly=*/false, /*submitToGL=*/false);
     _renderMode = mode;
 }
 
@@ -399,10 +427,8 @@ void EngineGLES32::AddVertices(const TLVertex* v, int n)
     if (static_cast<int>(_vboMirror.size()) < MeshBufferLength)
         _vboMirror.resize(MeshBufferLength);
 
-    // append to the cpu mirror only; the gl upload of the accumulated range is
-    // deferred to UploadPendingVertices and performed before the consuming draw.
-    // batching the upload removes the per-primitive driver round trip that
-    // dominated map and 2d draw cost.
+    // append to the cpu mirror only; SubmitPending2DBatch uploads accumulated
+    // vertices and indices together in a single orphan+upload per batch.
     if (_queueNo._vertexBufferUsed + n <= MeshBufferLength && !_queueNo._firstVertex)
     {
         memcpy(&_vboMirror[_queueNo._vertexBufferUsed], v, sizeof(TLVertex) * n);
@@ -413,30 +439,13 @@ void EngineGLES32::AddVertices(const TLVertex* v, int n)
     else
     {
         _queueNo._firstVertex = false;
-        // flush the pending mirror range and queued triangles before orphaning,
-        // so nothing references the buffer we are about to discard.
+        // Submit any pending 2D draws referencing the current _vboMirror before resetting it.
         FlushAndFreeAllQueues(_queueNo);
-        glBindBuffer(GL_ARRAY_BUFFER, _vbo);
-        glBufferData(GL_ARRAY_BUFFER, MeshBufferLength * sizeof(TLVertex), nullptr, GL_DYNAMIC_DRAW);
-        _vboUploadedVerts = 0; // buffer discarded; mirror[0..) is pending again.
         memcpy(&_vboMirror[0], v, sizeof(TLVertex) * n);
         _queueNo._meshBase = 0;
         _queueNo._meshSize = n;
         _queueNo._vertexBufferUsed = n;
     }
-}
-
-void EngineGLES32::UploadPendingVertices()
-{
-    if (!_vbo)
-        return;
-    const int used = _queueNo._vertexBufferUsed;
-    if (_vboUploadedVerts >= used)
-        return;
-    const int first = _vboUploadedVerts;
-    glBindBuffer(GL_ARRAY_BUFFER, _vbo);
-    glBufferSubData(GL_ARRAY_BUFFER, first * sizeof(TLVertex), (used - first) * sizeof(TLVertex), &_vboMirror[first]);
-    _vboUploadedVerts = used;
 }
 
 void EngineGLES32::EnableReorderQueues(bool enableReorder)

@@ -32,9 +32,10 @@
     "libogg",
     "libvorbis",
     "enkits",
+    "sse2neon",
     {
       "name": "imgui",
-      "features": ["sdl3-binding", "sdl3-renderer-binding", "opengl3-binding", "freetype"]
+      "features": ["sdl3-binding", "sdl3-renderer-binding", "opengl3-binding", "freetype", "test-engine"]
     },
     {
       "name": "spdlog",
@@ -48,6 +49,11 @@
   ],
   "builtin-baseline": "15cd15b0da3c48a0c7720e4c87e0b6030334feed",
   "overrides": [
+    {
+      "name": "imgui",
+      "version": "1.92.8",
+      "port-version": 1
+    },
     {
       "name": "catch2",
       "version": "3.5.2"

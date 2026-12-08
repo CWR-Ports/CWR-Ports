@@ -270,8 +270,8 @@ void ControlsContainer::SetCursor(const char* name)
 
 void ControlsContainer::LoadControl(const ParamEntry& ctrlCls)
 {
-    int type = ctrlCls >> "type";
-    int idc = ctrlCls >> "idc";
+    int type = ResolveLegacyControlInt(ctrlCls >> "type");
+    int idc = ResolveLegacyControlInt(ctrlCls >> "idc");
     Control* ctrl = OnCreateCtrl(type, idc, ctrlCls);
     if (ctrl != nullptr)
     {
@@ -287,8 +287,8 @@ void ControlsContainer::LoadControl(const ParamEntry& ctrlCls)
 
 void ControlsContainer::LoadObject(const ParamEntry& ctrlCls)
 {
-    int type = ctrlCls >> "type";
-    int idc = ctrlCls >> "idc";
+    int type = ResolveLegacyControlInt(ctrlCls >> "type");
+    int idc = ResolveLegacyControlInt(ctrlCls >> "idc");
     ControlObject* ctrl = OnCreateObject(type, idc, ctrlCls);
     if (ctrl != nullptr)
     {
@@ -304,8 +304,8 @@ void ControlsContainer::LoadObject(const ParamEntry& ctrlCls)
 
 void ControlsContainer::LoadControlBackground(const ParamEntry& ctrlCls)
 {
-    int type = ctrlCls >> "type";
-    int idc = ctrlCls >> "idc";
+    int type = ResolveLegacyControlInt(ctrlCls >> "type");
+    int idc = ResolveLegacyControlInt(ctrlCls >> "idc");
     Control* ctrl = OnCreateCtrl(type, idc, ctrlCls);
     if (ctrl != nullptr)
     {
@@ -321,8 +321,8 @@ void ControlsContainer::LoadControlBackground(const ParamEntry& ctrlCls)
 
 void ControlsContainer::Load(const ParamEntry& clsEntry)
 {
-    _idd = clsEntry >> "idd";
-    int moving = clsEntry >> "movingEnable";
+    _idd = ResolveLegacyControlInt(clsEntry >> "idd");
+    int moving = ResolveLegacyControlInt(clsEntry >> "movingEnable");
     _movingEnable = moving != 0;
     const ParamEntry* cfg = clsEntry.FindEntry("controls");
     if (cfg)
@@ -1007,19 +1007,15 @@ bool ControlsContainer::OnKeyDown(unsigned nChar, unsigned nRepCnt, unsigned nFl
             case SDLK_LEFT:
             case SDLK_UP:
             case SDLK_PAGEUP:
-                if (!_indexFocused.IsNull() && GetFocused()->CanBeDefault())
-                {
-                    PrevDefaultCtrl();
-                }
+                // Allow D-pad/arrow navigation to move focus to buttons even when
+                // nothing is focused yet or a non-button control (e.g. listbox) didn't consume Left/Right.
+                PrevDefaultCtrl();
                 ok = true;
                 break;
             case SDLK_RIGHT:
             case SDLK_DOWN:
             case SDLK_PAGEDOWN:
-                if (!_indexFocused.IsNull() && GetFocused()->CanBeDefault())
-                {
-                    NextDefaultCtrl();
-                }
+                NextDefaultCtrl();
                 ok = true;
                 break;
             case SDLK_ESCAPE:
@@ -1433,6 +1429,13 @@ bool ControlsContainer::SetFocus(ControlId& id, bool up, bool def)
         ctrl->OnSetFocus(up, def);
     }
     _indexFocused = id;
+    if (GEngine)
+    {
+        if (ctrl && ctrl->WantsTextInput())
+            GEngine->StartTextInput();
+        else
+            GEngine->StopTextInput();
+    }
     return true;
 }
 
@@ -1554,6 +1557,11 @@ void Display::DrawHUD(VehicleWithAI* vehicle, float alpha)
 
 void Display::SimulateHUD(VehicleWithAI* vehicle)
 {
+    if (GWorld)
+    {
+        GWorld->HandleVoiceChatShortcuts();
+    }
+
     ControlsContainer* ptr = this;
     while (ptr->Child())
     {
@@ -1604,6 +1612,34 @@ bool Display::DoKeyDown(unsigned nChar, unsigned nRepCnt, unsigned nFlags)
     }
 }
 
+bool ControlsContainer::ClickMouseOver()
+{
+    if (_indexMouseOver.IsNull())
+        return false;
+    IControl* ctrl = Ctrl(_indexMouseOver);
+    if (!ctrl || !ctrl->IsVisible() || !ctrl->IsEnabled())
+        return false;
+    const float mouseX = 0.5f * (_lastX + 1.0f);
+    const float mouseY = 0.5f * (_lastY + 1.0f);
+    if (!ctrl->IsInside(mouseX, mouseY))
+        return false;
+    SetFocus(_indexMouseOver);
+    ctrl->OnLButtonDown(mouseX, mouseY);
+    ctrl->OnLButtonUp(mouseX, mouseY);
+    if (_exit >= 0 && !_destroyed)
+    {
+        if (CanDestroy())
+        {
+            Destroy();
+        }
+        else
+        {
+            _exit = -1;
+        }
+    }
+    return true;
+}
+
 bool Display::DoControllerUiAction(Poseidon::ControllerUiAction action)
 {
     Poseidon::ControllerMenuUiLayout layout;
@@ -1613,6 +1649,13 @@ bool Display::DoControllerUiAction(Poseidon::ControllerUiAction action)
     while (ptr->Child())
     {
         ptr = ptr->Child();
+    }
+
+    if (action == Poseidon::ControllerUiAction::Confirm)
+    {
+        ControlsContainer* target = ptr->GetMsgBox() ? ptr->GetMsgBox() : ptr;
+        if (target->ClickMouseOver())
+            return true;
     }
 
     if (dispatch.kind == Poseidon::ControllerUiDispatchKind::KeyTap)
@@ -1649,14 +1692,12 @@ Poseidon::ControllerUiScene Display::GetControllerUiScene() const
             scene.activeSection = Poseidon::PagerSection();
             scene.sceneCapabilities = scene.activeSection.capabilities;
             if (IDD() == IDD_MULTIPLAYER)
-                scene.sceneCapabilities |=
-                    Poseidon::CtrlPreview | Poseidon::CtrlDelete | Poseidon::CtrlEditorMode;
+                scene.sceneCapabilities |= Poseidon::CtrlPreview | Poseidon::CtrlDelete | Poseidon::CtrlEditorMode;
             break;
         case IDD_FILTER:
         case IDD_PASSWORD:
         case IDD_IP_ADDRESS:
         case IDD_PORT:
-        case IDD_MODS_FILTER:
         case IDD_LOGIN:
         case IDD_NEW_USER:
             scene.kind = Poseidon::ControllerSceneKind::TextEntry;
@@ -1671,9 +1712,8 @@ Poseidon::ControllerUiScene Display::GetControllerUiScene() const
         case IDD_MODS:
             scene.kind = Poseidon::ControllerSceneKind::ModsCatalog;
             scene.activeSection = Poseidon::PagerSection();
-            scene.sceneCapabilities =
-                scene.activeSection.capabilities |
-                Poseidon::CtrlPreview | Poseidon::CtrlDelete | Poseidon::CtrlEditorMode;
+            scene.sceneCapabilities = scene.activeSection.capabilities | Poseidon::CtrlPreview | Poseidon::CtrlDelete |
+                                      Poseidon::CtrlEditorMode;
             break;
         case IDD_MODS_DOWNLOAD:
             scene.kind = Poseidon::ControllerSceneKind::DownloadModal;

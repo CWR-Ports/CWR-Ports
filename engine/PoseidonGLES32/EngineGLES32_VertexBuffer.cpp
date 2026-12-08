@@ -339,11 +339,10 @@ void EngineGLES32::EmitDraw(const Poseidon::render::frame::Draw& d)
 
     // Per-draw world-matrix upload from the typed `Draw.world` —
     // never inherited from whatever was last in `_currentDrawItem`.
-    // `UploadVSWorldMatrix` flushes VS constants internally;
-    // FlushPSConstants is explicit because PS-side state (material,
-    // sampler, texture-color routing) is bound by the descriptor /
-    // `ApplyPipeline` path.
-    UploadVSWorldMatrix(reinterpret_cast<const float*>(&d.world));
+    // Instanced runs already uploaded their matrices via BeginInstancedRunUpload();
+    // calling UploadVSWorldMatrix here would advance the UBO ring away from them.
+    if (_instCount <= 1)
+        UploadVSWorldMatrix(reinterpret_cast<const float*>(&d.world));
     FlushPSConstants();
 
     const std::intptr_t offsetBytes = Poseidon::render::frame::ComputeIndexByteOffset(d.indexBegin, sizeof(VertexIndex));
@@ -464,6 +463,15 @@ void EngineGLES32::ApplyPendingRenderScale()
     // MSAA sample count and the SSAA scale are both live knobs (dev panel
     // Render tab / GraphicsConfig).  Both default OFF.
     const float want = _pendingRenderScale < 1.001f ? 1.0f : _pendingRenderScale;
+    if (want <= 1.0f && _pendingMsaaSamples <= 1)
+    {
+        if (SSAAActive())
+            DestroySSAATarget();
+        _renderScale = 1.0f;
+        _msaaSamples = 0;
+        _msaaActive = false;
+        return;
+    }
     const int sw = static_cast<int>(winW * want + 0.5f);
     const int sh = static_cast<int>(winH * want + 0.5f);
     if (SSAAActive() && sw == _ssaaW && sh == _ssaaH && want == _renderScale && _pendingMsaaSamples == _msaaSamples)
@@ -608,7 +616,13 @@ void EngineGLES32::BackToFront()
     CaptureScreenshotIfPending();
 
     if (_glContext && _sdlWindow)
+    {
+        const uint64_t t0 = SDL_GetPerformanceCounter();
         SDL_GL_SwapWindow(_sdlWindow);
+        const uint64_t t1 = SDL_GetPerformanceCounter();
+        const double freq = static_cast<double>(SDL_GetPerformanceFrequency());
+        _dbgLastSwapMs = freq > 0.0 ? (static_cast<double>(t1 - t0) * 1000.0 / freq) : 0.0;
+    }
 
     // Frame boundary: apply a pending render-scale change and (re)bind the
     // frame render target for the next frame's draws.

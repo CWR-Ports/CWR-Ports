@@ -69,7 +69,7 @@ else()
 endif()
 
 set_target_properties(PoseidonGLES32 PROPERTIES
-    CXX_STANDARD 17
+    CXX_STANDARD 20
     CXX_STANDARD_REQUIRED ON
     C_STANDARD 11
     C_STANDARD_REQUIRED ON

@@ -49,6 +49,7 @@ public:
 	virtual void OnWeaponRemoved(int slot) = 0;
 
 	virtual const AutoArray<RString> &GetCustomRadio() const = 0;
+	virtual bool PlayCustomRadio(int index) = 0;
 
 	void ShowUnitInfo(bool show = true) {_showUnitInfo = show;}
 	void ShowTacticalDisplay(bool show = true) {_showTacticalDisplay = show;}
@@ -70,9 +71,17 @@ public:
 
 	// in-game action menu entry labels, one per line (empty when no menu). For tri tests.
 	virtual RString GetActionMenuTexts() const { return RString(); }
+	virtual bool ExecuteActionMenuItem(int index) { return false; }
+	virtual void ShowActionMenu() {}
 
 	// in-game command menu visible labels, one per line (empty when closed). For tri tests.
 	virtual RString GetCommandMenuTexts() const { return RString(); }
+
+	// Squad radial menu helpers (used on Android touch/gamepad)
+	virtual void SelectAllSquadUnits(bool clearOnly = false) {}
+	virtual bool OpenSquadCategoryByKey(int keyScancode) { return false; }
+	virtual int GetSquadSubmenuItems(char outLabels[][48], int* outKeys, int maxItems) const { return 0; }
+	virtual uintptr_t GetCurrentCommandMenuId() const { return 0; }
 
 	// used to handle mouse movements
 	virtual Vector3 GetCursorDirection() const = 0;
