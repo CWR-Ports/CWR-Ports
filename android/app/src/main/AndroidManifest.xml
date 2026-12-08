@@ -13,18 +13,23 @@
         android:label="Poseidon"
         android:debuggable="true"
         android:requestLegacyExternalStorage="true">
-        <activity android:name="org.libsdl.app.SDLActivity"
+        <activity android:name="com.cwr.poseidon.LauncherActivity"
             android:label="Poseidon"
             android:exported="true"
-            android:alwaysRetainTaskState="true"
-            android:launchMode="singleInstance"
-            android:configChanges="layoutDirection|locale|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation"
-            android:preferMinimalPostProcessing="true"
             android:screenOrientation="sensorLandscape">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+        </activity>
+        <activity android:name="com.cwr.poseidon.PoseidonSDLActivity"
+            android:label="Poseidon"
+            android:exported="false"
+            android:alwaysRetainTaskState="true"
+            android:launchMode="singleInstance"
+            android:configChanges="layoutDirection|locale|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation"
+            android:preferMinimalPostProcessing="true"
+            android:screenOrientation="sensorLandscape">
             <!-- Drop SDL into the PoseidonGame native library -->
             <meta-data android:name="android.app.lib_name"
                        android:value="PoseidonGame" />

@@ -206,6 +206,11 @@ std::string ResolveMappedFontPath(const char* ttfPath)
     baseName = baseName ? baseName + 1 : ttfPath;
 
     char flatPath[256];
+    snprintf(flatPath, sizeof(flatPath), "Fonts/%s", baseName);
+    stream.AutoOpen(flatPath);
+    if (stream.rest() > 0)
+        return flatPath;
+
     snprintf(flatPath, sizeof(flatPath), "fonts/%s", baseName);
     stream.AutoOpen(flatPath);
     if (stream.rest() > 0)
