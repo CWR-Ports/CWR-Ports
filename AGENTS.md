@@ -41,6 +41,7 @@ Project guide for AI agents and contributors working on **Ixee-CWR-Ports** (`por
    - **Expose more controller actions/thresholds to in-game rebinding** and **remove hardcoded controller chords/buttons/radial wheel bindings** from `InputProcessingSdl.cpp` into the shared profile/GUI rebinding system.
 3. **Vulkan (`PoseidonVK`) bring-up (active on `port/poseidonvk`):**
    - `PrepareTriangle()` fixed notebook/sky/object text issues, but **mud-like textures in sky and terrain except at specific camera angles** remain—investigate `VkSampler` LOD/mip bias, `TextBankVK` mip selection, and `PrepareTriangle`/`DrawSection` shader/depth-bias state.
+   - **Wire/expose on-screen touch controls** in `PoseidonVK` (currently only wired in `PoseidonGLES32`).
 4. **Multiplayer / Master Server on Android (planned):** Configure Android TLS CA certificate paths (`CURLOPT_CAPATH` or bundled CA) for `libcurl` so HTTPS requests to `https://papa-bear.cz` verify cleanly.
 
 ## 5. Key Architecture & File Map
